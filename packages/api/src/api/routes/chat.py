@@ -37,15 +37,17 @@ def _service(request: Request) -> ChatService:
     description=(
         "The first message materializes the specified session in OGX PostgreSQL state; "
         "later messages continue only that same session. The backend passes the "
-        "session_id to OGX and does not choose a session on the caller's behalf."
+        "session_id and current selected scoring run to OGX, and does not choose a "
+        "session or run on the caller's behalf."
     ),
     response_model=ChatMessageResponse,
     responses=_ERROR_RESPONSES,
     openapi_extra={
         "x-side-effects": (
             "Writes conversation state for the path session_id. Reusing request_id with "
-            "identical content returns the original response; reusing it with different "
-            "content returns IDEMPOTENCY_CONFLICT."
+            "identical message and selected-run context returns the original response; "
+            "reusing it with different message content or selected-run context returns "
+            "IDEMPOTENCY_CONFLICT."
         ),
         "x-error-codes": [
             "VALIDATION_ERROR",
@@ -79,6 +81,7 @@ async def send_chat_message(
                 session_id=session_id,
                 request_id=body.request_id,
                 message=body.message,
+                selected_run_id=body.selected_run_id,
             )
     except TimeoutError as exc:
         raise UpstreamError(

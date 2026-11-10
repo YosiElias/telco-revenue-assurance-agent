@@ -1,11 +1,12 @@
 openapi: 3.1.0
 info:
   title: OGX Responses API contract
-  version: 1.0.3
+  version: 1.0.4
   description: >-
     Internal synchronous OpenAI-compatible Responses API subset used by the FastAPI
     backend. The backend attaches the deployment-configured MCP endpoints and fixed
-    analyst instructions to each request; public callers cannot choose tools or URLs.
+    analyst instructions, including the current selected scoring run context, to each
+    request; public callers cannot choose tools or URLs.
     The MCP services expose exactly predict_churn, predict_fraud, predict_qoe, and
     fetch_customer_data. Public logical-session UUIDs are metadata; durable history
     uses stored response ancestry rather than the upstream Conversations API.
@@ -25,10 +26,11 @@ x-contract-guarantees:
     tools are available; the backend supplies their fixed deployment-configured
     MCP endpoints and public callers cannot alter them.
   errors: >-
-    Invalid request, authentication/authorization failure, model failure, tool
-    failure, and tool timeout use the OpenAI-compatible error object. The backend
-    maps them to the public error codes in contracts/errors.md; tool failures are
-    never silently omitted.
+    Invalid request, authentication/authorization failure, model failure, and tool
+    timeout use the OpenAI-compatible error object. Completed MCP call items may
+    include a tool error; the backend retains only allowlisted tool name, server,
+    and completion status in correlated logs, and model instructions require the
+    assistant to disclose unavailable evidence.
   timeouts_retries: >-
     The backend deadline is 110 seconds. OGX applies a 90 second inference deadline
     and at most one retry for a transient model 429/5xx or connection failure, with
@@ -43,8 +45,9 @@ x-contract-guarantees:
     This internal subset matches ai-architecture-charts/ogx-ai 0.8.6 with the pinned
     OpenShift AI 3.5 OGX runtime. Revision 1.0.1 corrected response-chain wire drift;
     revision 1.0.2 leaves output-token budgeting to OGX defaults; revision 1.0.3
-    attaches the fixed MCP tools and analyst instructions. Public UUID/session/request
-    contracts and database schema are unchanged.
+    attaches the fixed MCP tools and analyst instructions. Revision 1.0.4 documents
+    per-request selected-run instructions and MCP call output items. Public
+    UUID/session/request contracts and database schema are unchanged.
 paths:
   /responses:
     post:
@@ -52,16 +55,23 @@ paths:
       summary: Generate one stored response in a logical session history
       description: >-
         This internal request disables streaming. The backend adds the configured MCP
-        server references and fixed instructions; public callers cannot supply tools
-        or server URLs.
+        server references and fixed instructions with the current selected-run context;
+        public callers cannot supply tools or server URLs.
       x-side-effects: Stores a response linked to the supplied previous response, when present.
-      x-error-codes: [INVALID_REQUEST, AUTHENTICATION_OR_AUTHORIZATION, RATE_LIMITED, UPSTREAM_UNAVAILABLE, UPSTREAM_TIMEOUT]
+      x-error-codes:
+        [
+          INVALID_REQUEST,
+          AUTHENTICATION_OR_AUTHORIZATION,
+          RATE_LIMITED,
+          UPSTREAM_UNAVAILABLE,
+          UPSTREAM_TIMEOUT,
+        ]
       x-timeouts-and-retries: >-
         OGX deadline is 90 seconds; at most one retry for transient 429/5xx or a
         connection failure, with 500 milliseconds exponential backoff capped at 1
         second. Backend deadline is 110 seconds.
       x-ordering: Backend advisory locking serializes logical sessions; independent sessions may run concurrently.
-      x-versioning: OGX chart 0.8.6 with OpenShift AI 3.5 runtime; internal wire update 1.0.3 adds fixed MCP tool references.
+      x-versioning: OGX chart 0.8.6 with OpenShift AI 3.5 runtime; internal wire update 1.0.4 documents selected-run instructions and MCP result items.
       requestBody:
         required: true
         content:
@@ -71,7 +81,7 @@ paths:
             example:
               model: llama-3.1-8b-instruct
               input: Which customers have the highest churn class scores?
-              instructions: Use available telco tools for data-backed answers and never invent tool results.
+              instructions: Use the selected scoring run and available telco tools for data-backed answers; never invent tool results.
               metadata:
                 telco_session_id: 8239f3a1-94f0-4e9a-9179-2a7b10ef45b8
               previous_response_id: resp_01J8Z2N5M9K6
@@ -103,13 +113,18 @@ paths:
                 previous_response_id: resp_01J8Z2N5M9K6
                 store: true
                 output:
-                  - id: msg_01J8Z2N5M9K8
+                  - id: mc_01J8Z2N5M9K8
+                    type: mcp_call
+                    server_label: data-fetch-tool
+                    name: fetch_customer_data
+                    status: completed
+                  - id: msg_01J8Z2N5M9K9
                     type: message
                     role: assistant
                     status: completed
                     content:
                       - type: output_text
-                        text: I found 18 customers in churn class 1 for the latest completed run.
+                        text: I found 18 customers in churn class 1 for the selected run.
         '400':
           $ref: '#/components/responses/InvalidRequest'
         '401':
@@ -132,14 +147,14 @@ components:
       type: object
       additionalProperties: false
       required:
-      - model
-      - input
-      - instructions
-      - metadata
-      - store
-      - stream
-      - tools
-      - tool_choice
+        - model
+        - input
+        - instructions
+        - metadata
+        - store
+        - stream
+        - tools
+        - tool_choice
       properties:
         model:
           type: string
@@ -155,15 +170,16 @@ components:
         instructions:
           type: string
           minLength: 1
-          description: Fixed server-side instructions to use tools for project-data questions and avoid invented results.
-          example: Use available telco tools for data-backed answers and never invent tool results.
+          description: Fixed server-side tool workflow and the current selected-run context; public callers cannot choose or override it.
+          example: Use the selected scoring run and available telco tools for data-backed answers; never invent tool results.
         metadata:
           $ref: '#/components/schemas/LogicalSessionMetadata'
         previous_response_id:
           type:
-          - string
-          - 'null'
-          description: Omit or use null on the first turn. Otherwise use this logical session's latest completed
+            - string
+            - 'null'
+          description:
+            Omit or use null on the first turn. Otherwise use this logical session's latest completed
             response ID, loaded under the backend session advisory lock; OGX restores its stored input/messages.
           example: resp_01J8Z2N5M9K6
         store:
@@ -204,13 +220,13 @@ components:
       type: object
       additionalProperties: true
       required:
-      - id
-      - status
-      - created_at
-      - model
-      - metadata
-      - store
-      - output
+        - id
+        - status
+        - created_at
+        - model
+        - metadata
+        - store
+        - output
       properties:
         id:
           type: string
@@ -240,9 +256,10 @@ components:
           $ref: '#/components/schemas/LogicalSessionMetadata'
         previous_response_id:
           type:
-          - string
-          - 'null'
-          description: Must equal the requested ancestry. Absent or null on the first turn; the backend rejects
+            - string
+            - 'null'
+          description:
+            Must equal the requested ancestry. Absent or null on the first turn; the backend rejects
             a mismatched previous response.
           example: resp_01J8Z2N5M9K6
         store:
@@ -252,26 +269,29 @@ components:
           example: true
         conversation:
           type:
-          - string
-          - 'null'
-          description: Optional upstream Conversations API ID. The pinned stored-response schema omits it;
+            - string
+            - 'null'
+          description:
+            Optional upstream Conversations API ID. The pinned stored-response schema omits it;
             the backend tolerates absent, null or string values and does not compare it with the public session
             UUID.
           example: null
         output:
           type: array
           minItems: 1
-          description: Completed assistant message output; internal tool calls are not exposed as a caller-controlled
-            interface.
+          description: Completed assistant messages and MCP call results; internal tool calls are not exposed as a caller-controlled interface.
           items:
-            $ref: '#/components/schemas/AssistantMessage'
+            oneOf:
+              - $ref: '#/components/schemas/AssistantMessage'
+              - $ref: '#/components/schemas/McpCall'
     LogicalSessionMetadata:
       type: object
       additionalProperties:
         type: string
       required:
-      - telco_session_id
-      description: The backend supplies its public logical-session UUID here and requires the completed response
+        - telco_session_id
+      description:
+        The backend supplies its public logical-session UUID here and requires the completed response
         to echo the same value; it is not an upstream Conversations API ID.
       properties:
         telco_session_id:
@@ -323,6 +343,41 @@ components:
           type: string
           description: Final assistant response text.
           example: I found 18 customers in churn class 1 for the latest completed run.
+    McpCall:
+      type: object
+      additionalProperties: true
+      required: [id, type, server_label, name]
+      properties:
+        id:
+          type: string
+          description: OGX tool-call identifier.
+          example: mc_01J8Z2N5M9K8
+        type:
+          type: string
+          const: mcp_call
+          description: Responses API MCP-call item discriminator.
+          example: mcp_call
+        server_label:
+          type: string
+          enum: [prediction-tools, data-fetch-tool]
+          description: One configured MCP service label.
+          example: data-fetch-tool
+        name:
+          type: string
+          enum: [predict_churn, predict_fraud, predict_qoe, fetch_customer_data]
+          description: Name of one allowlisted MCP tool.
+          example: fetch_customer_data
+        status:
+          type: string
+          description: Tool-call completion status when supplied by OGX.
+          example: completed
+        approval_request_id:
+          type: [string, 'null']
+          description: Approval request identifier when OGX requires tool approval.
+          example: null
+        error:
+          type: [object, string, 'null']
+          description: Provider error payload, if the MCP call did not complete successfully.
     OpenAIError:
       type: object
       additionalProperties: false

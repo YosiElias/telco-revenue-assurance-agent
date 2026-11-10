@@ -1,0 +1,583 @@
+scan_timestamp: '2026-11-09T17:48:52Z'
+namespace: telco-revenue-assurance-agent
+overall_status: healthy
+scan_summary:
+  resources_scanned: 83
+  healthy_resources: 83
+  unhealthy_resources: 0
+  expected_resources: 83
+  expected_resources_healthy: 83
+  previous_scan_timestamp: '2026-11-09T14:08:08Z'
+  helm_release_status: deployed
+  helm_release_revision: 9
+  helm_upgrade_last_deployed: 2026-11-09 19:36:18 Asia/Jerusalem
+  data_generator_run_on_upgrade: false
+  hook_jobs_completed_and_cleaned:
+  - telco-revenue-assurance-agent-db-grants
+  - telco-revenue-assurance-agent-db-role-init
+  - telco-revenue-assurance-agent-migration
+unhealthy_resources: []
+healthy_resources:
+- Deployment/api
+- Deployment/data-fetch-tool
+- Deployment/frontend
+- Deployment/ogx-ai
+- Deployment/prediction-tools
+- Deployment/telco-training-storage
+- StatefulSet/pgvector
+- Service/api
+- Service/data-fetch-tool
+- Service/frontend
+- Service/ogx-ai
+- Service/pgvector
+- Service/prediction-tools
+- Service/telco-training-storage
+- PersistentVolumeClaim/ogx-ai-data
+- PersistentVolumeClaim/pg-data-pgvector-0
+- PersistentVolumeClaim/telco-model-feature-artifacts
+- PersistentVolumeClaim/telco-training-storage-data
+- Route/telco-revenue-assurance-agent
+- ConfigMap/pgvector-initsql
+- ConfigMap/run-config
+- ConfigMap/telco-revenue-assurance-agent-db-bootstrap
+- ConfigMap/telco-training-storage-config
+- ConfigMap/telco-feature-artifacts-749ddc2a165e
+- Secret/ogx-ai-env
+- Secret/pgvector
+- Secret/telco-api-db
+- Secret/telco-churn-model-auth
+- Secret/telco-churn-model-storage
+- Secret/telco-data-generator-db
+- Secret/telco-data-readonly-db
+- Secret/telco-db-bootstrap
+- Secret/telco-fraud-model-auth
+- Secret/telco-fraud-model-storage
+- Secret/telco-migration-db
+- Secret/telco-oauth-session
+- Secret/telco-ogx-db
+- Secret/telco-qoe-model-auth
+- Secret/telco-qoe-model-storage
+- Secret/telco-remote-llm
+- Secret/telco-training-s3
+- Secret/my-data-connection
+- Secret/dashboard-dspa-secret
+- Secret/telco-revenue-assurance-agent-oauth-proxy-token
+- Job/telco-revenue-assurance-agent-data-generator
+- Job/telco-revenue-assurance-agent-db-grants
+- Job/telco-revenue-assurance-agent-db-role-init
+- Job/telco-revenue-assurance-agent-migration
+- Job/telco-training-bucket-bootstrap
+- Job/telco-feature-artifacts-749ddc2a165e
+- ServiceAccount/churn-model-serving
+- ServiceAccount/fraud-model-serving
+- ServiceAccount/ogx-ai
+- ServiceAccount/pgvector
+- ServiceAccount/qoe-model-serving
+- ServiceAccount/telco-revenue-assurance-agent-api
+- ServiceAccount/telco-revenue-assurance-agent-data-fetch-tool
+- ServiceAccount/telco-revenue-assurance-agent-data-generator
+- ServiceAccount/telco-revenue-assurance-agent-db-grants
+- ServiceAccount/telco-revenue-assurance-agent-db-role-init
+- ServiceAccount/telco-revenue-assurance-agent-migration
+- ServiceAccount/telco-revenue-assurance-agent-oauth-proxy
+- ServiceAccount/telco-revenue-assurance-agent-prediction-tools
+- ServiceAccount/telco-training-storage
+- NetworkPolicy/telco-revenue-assurance-agent-api-ingress
+- NetworkPolicy/telco-revenue-assurance-agent-churn-prediction-ingress
+- NetworkPolicy/telco-revenue-assurance-agent-data-fetch-ingress
+- NetworkPolicy/telco-revenue-assurance-agent-database-ingress
+- NetworkPolicy/telco-revenue-assurance-agent-default-deny-ingress
+- NetworkPolicy/telco-revenue-assurance-agent-fraud-prediction-ingress
+- NetworkPolicy/telco-revenue-assurance-agent-frontend-ingress
+- NetworkPolicy/telco-revenue-assurance-agent-llm-ingress
+- NetworkPolicy/telco-revenue-assurance-agent-ogx-ingress
+- NetworkPolicy/telco-revenue-assurance-agent-prediction-tools-ingress
+- NetworkPolicy/telco-revenue-assurance-agent-starlink-qoe-ingress
+- NetworkPolicy/telco-training-storage-ingress
+- InferenceService/churn-prediction
+- InferenceService/fraud-prediction
+- InferenceService/starlink-qoe
+- ServingRuntime/telco-mlserver-lightgbm
+- ServingRuntime/telco-mlserver-onnx
+- ServingRuntime/telco-mlserver-qoe
+- DataSciencePipelinesApplication/dspa
+resources:
+- kind: Deployment
+  name: api
+  status: healthy
+  debug_attempts: 3
+  details: 1/1 replicas ready; current pod Running/Ready, 0 restarts.
+  pod_status: Running/Ready
+  pod_name: api-7f74bd494b-4djm7
+- kind: Deployment
+  name: data-fetch-tool
+  status: healthy
+  debug_attempts: 1
+  details: 1/1 replicas ready; current pod Running/Ready, 0 restarts.
+  pod_status: Running/Ready
+  pod_name: data-fetch-tool-5dc7645b4d-j26jt
+- kind: Deployment
+  name: frontend
+  status: healthy
+  debug_attempts: 3
+  details: 1/1 replicas ready; current pod Running with 2/2 containers ready, 0 restarts.
+  pod_status: Running/Ready
+  pod_name: frontend-c9c4f7fc4-mcwnz
+- kind: Deployment
+  name: ogx-ai
+  status: healthy
+  debug_attempts: 1
+  details: 1/1 replicas ready; current pod Running/Ready, 0 restarts.
+  pod_status: Running/Ready
+  pod_name: ogx-ai-656c7868f-8mqjx
+- kind: Deployment
+  name: prediction-tools
+  status: healthy
+  debug_attempts: 1
+  details: 1/1 replicas ready; current pod Running/Ready, 0 restarts.
+  pod_status: Running/Ready
+  pod_name: prediction-tools-5778cc9c89-t58d2
+- kind: Deployment
+  name: telco-training-storage
+  status: healthy
+  debug_attempts: 0
+  details: 1/1 replicas ready; current pod Running/Ready, 0 restarts.
+  pod_status: Running/Ready
+  pod_name: telco-training-storage-c56d7f5bb-xck6s
+- kind: StatefulSet
+  name: pgvector
+  status: healthy
+  debug_attempts: 0
+  details: 1/1 replicas ready.
+  pod_status: Running/Ready
+  pod_name: pgvector-0
+- kind: Service
+  name: api
+  status: healthy
+  debug_attempts: 0
+  details: Service exists and has a ready endpoint.
+- kind: Service
+  name: data-fetch-tool
+  status: healthy
+  debug_attempts: 0
+  details: Service exists and has a ready endpoint.
+- kind: Service
+  name: frontend
+  status: healthy
+  debug_attempts: 0
+  details: Service exists and has a ready endpoint.
+- kind: Service
+  name: ogx-ai
+  status: healthy
+  debug_attempts: 0
+  details: Service exists and has a ready endpoint.
+- kind: Service
+  name: pgvector
+  status: healthy
+  debug_attempts: 0
+  details: Service exists and has a ready endpoint.
+- kind: Service
+  name: prediction-tools
+  status: healthy
+  debug_attempts: 0
+  details: Service exists and has a ready endpoint.
+- kind: Service
+  name: telco-training-storage
+  status: healthy
+  debug_attempts: 0
+  details: Service exists and has a ready endpoint.
+- kind: PersistentVolumeClaim
+  name: ogx-ai-data
+  status: healthy
+  debug_attempts: 0
+  details: Bound; 2Gi.
+- kind: PersistentVolumeClaim
+  name: pg-data-pgvector-0
+  status: healthy
+  debug_attempts: 0
+  details: Bound; 20Gi.
+- kind: PersistentVolumeClaim
+  name: telco-model-feature-artifacts
+  status: healthy
+  debug_attempts: 0
+  details: Bound; 1Gi.
+- kind: PersistentVolumeClaim
+  name: telco-training-storage-data
+  status: healthy
+  debug_attempts: 0
+  details: Bound; 10Gi.
+- kind: Route
+  name: telco-revenue-assurance-agent
+  status: healthy
+  debug_attempts: 0
+  details: Route admitted=True; frontend service and oauth-proxy port are present.
+- kind: ConfigMap
+  name: pgvector-initsql
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: ConfigMap
+  name: run-config
+  status: healthy
+  debug_attempts: 1
+  details: Expected resource exists.
+- kind: ConfigMap
+  name: telco-revenue-assurance-agent-db-bootstrap
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: ConfigMap
+  name: telco-training-storage-config
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: ConfigMap
+  name: telco-feature-artifacts-749ddc2a165e
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: Secret
+  name: ogx-ai-env
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: pgvector
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: telco-api-db
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: telco-churn-model-auth
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: telco-churn-model-storage
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: telco-data-generator-db
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: telco-data-readonly-db
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: telco-db-bootstrap
+  status: healthy
+  debug_attempts: 1
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: telco-fraud-model-auth
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: telco-fraud-model-storage
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: telco-migration-db
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: telco-oauth-session
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: telco-ogx-db
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: telco-qoe-model-auth
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: telco-qoe-model-storage
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: telco-remote-llm
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: telco-training-s3
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: my-data-connection
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: dashboard-dspa-secret
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Secret
+  name: telco-revenue-assurance-agent-oauth-proxy-token
+  status: healthy
+  debug_attempts: 0
+  details: Expected Secret exists; Secret data was not read.
+- kind: Job
+  name: telco-revenue-assurance-agent-data-generator
+  status: healthy
+  debug_attempts: 1
+  details: Job is Succeeded (1); generator was not rerun (dataGenerator.runOnUpgrade=false).
+  pod_status: Completed
+- kind: Job
+  name: telco-revenue-assurance-agent-db-grants
+  status: healthy
+  debug_attempts: 0
+  details: Post-upgrade Helm hook completed successfully in deployed revision 9 and
+    was deleted under hook-succeeded policy.
+  pod_status: Completed and cleaned up by Helm.
+- kind: Job
+  name: telco-revenue-assurance-agent-db-role-init
+  status: healthy
+  debug_attempts: 1
+  details: Pre-upgrade Helm hook completed successfully in revision 9 and was deleted
+    under hook-succeeded policy.
+  pod_status: Completed and cleaned up by Helm.
+- kind: Job
+  name: telco-revenue-assurance-agent-migration
+  status: healthy
+  debug_attempts: 1
+  details: Pre-upgrade Helm hook completed successfully in revision 9 and was deleted
+    under hook-succeeded policy.
+  pod_status: Completed and cleaned up by Helm.
+- kind: Job
+  name: telco-training-bucket-bootstrap
+  status: healthy
+  debug_attempts: 0
+  details: Job is Succeeded (1).
+  pod_status: Completed
+- kind: Job
+  name: telco-feature-artifacts-749ddc2a165e
+  status: healthy
+  debug_attempts: 0
+  details: Job is Succeeded (1).
+  pod_status: Completed
+- kind: ServiceAccount
+  name: churn-model-serving
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: ServiceAccount
+  name: fraud-model-serving
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: ServiceAccount
+  name: ogx-ai
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: ServiceAccount
+  name: pgvector
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: ServiceAccount
+  name: qoe-model-serving
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: ServiceAccount
+  name: telco-revenue-assurance-agent-api
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: ServiceAccount
+  name: telco-revenue-assurance-agent-data-fetch-tool
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: ServiceAccount
+  name: telco-revenue-assurance-agent-data-generator
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: ServiceAccount
+  name: telco-revenue-assurance-agent-db-grants
+  status: healthy
+  debug_attempts: 1
+  details: Expected resource exists.
+- kind: ServiceAccount
+  name: telco-revenue-assurance-agent-db-role-init
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: ServiceAccount
+  name: telco-revenue-assurance-agent-migration
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: ServiceAccount
+  name: telco-revenue-assurance-agent-oauth-proxy
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: ServiceAccount
+  name: telco-revenue-assurance-agent-prediction-tools
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: ServiceAccount
+  name: telco-training-storage
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: NetworkPolicy
+  name: telco-revenue-assurance-agent-api-ingress
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: NetworkPolicy
+  name: telco-revenue-assurance-agent-churn-prediction-ingress
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: NetworkPolicy
+  name: telco-revenue-assurance-agent-data-fetch-ingress
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: NetworkPolicy
+  name: telco-revenue-assurance-agent-database-ingress
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: NetworkPolicy
+  name: telco-revenue-assurance-agent-default-deny-ingress
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: NetworkPolicy
+  name: telco-revenue-assurance-agent-fraud-prediction-ingress
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: NetworkPolicy
+  name: telco-revenue-assurance-agent-frontend-ingress
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: NetworkPolicy
+  name: telco-revenue-assurance-agent-llm-ingress
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: NetworkPolicy
+  name: telco-revenue-assurance-agent-ogx-ingress
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: NetworkPolicy
+  name: telco-revenue-assurance-agent-prediction-tools-ingress
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: NetworkPolicy
+  name: telco-revenue-assurance-agent-starlink-qoe-ingress
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: NetworkPolicy
+  name: telco-training-storage-ingress
+  status: healthy
+  debug_attempts: 0
+  details: Expected resource exists.
+- kind: InferenceService
+  name: churn-prediction
+  status: healthy
+  debug_attempts: 2
+  details: Ready=True; predictor Deployment is 1/1 ready.
+- kind: InferenceService
+  name: fraud-prediction
+  status: healthy
+  debug_attempts: 2
+  details: Ready=True; predictor Deployment is 1/1 ready.
+- kind: InferenceService
+  name: starlink-qoe
+  status: healthy
+  debug_attempts: 2
+  details: Ready=True; predictor Deployment is 1/1 ready.
+- kind: ServingRuntime
+  name: telco-mlserver-lightgbm
+  status: healthy
+  debug_attempts: 0
+  details: Expected ServingRuntime exists; corresponding InferenceServices are Ready=True.
+- kind: ServingRuntime
+  name: telco-mlserver-onnx
+  status: healthy
+  debug_attempts: 0
+  details: Expected ServingRuntime exists; corresponding InferenceServices are Ready=True.
+- kind: ServingRuntime
+  name: telco-mlserver-qoe
+  status: healthy
+  debug_attempts: 0
+  details: Expected ServingRuntime exists; corresponding InferenceServices are Ready=True.
+- kind: DataSciencePipelinesApplication
+  name: dspa
+  status: healthy
+  debug_attempts: 0
+  details: Ready=True; database, object store, API server, persistence agent, scheduler,
+    controller, MLMD proxy, and webhook applicability conditions checked.
+missing_resources:
+- name: telco-revenue-assurance-agent-db-grants
+  kind: Job
+  expected: true
+  note: Post-upgrade Helm hook completed successfully in deployed revision 9 and was
+    deleted under hook-succeeded policy. The completed hook Job is not a persistent
+    namespace resource.
+- name: telco-revenue-assurance-agent-db-role-init
+  kind: Job
+  expected: true
+  note: Pre-upgrade Helm hook completed successfully in revision 9 and was deleted
+    under hook-succeeded policy. The completed hook Job is not a persistent namespace
+    resource.
+- name: telco-revenue-assurance-agent-migration
+  kind: Job
+  expected: true
+  note: Pre-upgrade Helm hook completed successfully in revision 9 and was deleted
+    under hook-succeeded policy. The completed hook Job is not a persistent namespace
+    resource.
+changes_since_last_scan:
+- resource: Job/telco-revenue-assurance-agent-db-grants
+  previous_status: healthy
+  current_status: healthy (hook completed; cleaned up)
+  note: Revision 9 ran the new post-upgrade grant hook after updating the bootstrap
+    ConfigMap; Helm reported STATUS deployed.
+- resource: ConfigMap/telco-revenue-assurance-agent-db-bootstrap
+  previous_status: healthy
+  current_status: healthy
+  note: The updated grant script was rendered and applied before the post-upgrade
+    grant hook.
+scan_notes:
+- Read-only oc scans found all expected Deployments, StatefulSet, Pods, PVCs, Services/Endpoints,
+  ConfigMaps, Secrets, ServiceAccounts, NetworkPolicies, InferenceServices, ServingRuntimes,
+  and the DataSciencePipelinesApplication healthy or present as appropriate.
+- The three absent expected Jobs are Helm hooks with hook-succeeded cleanup. Their
+  successful completion is inferred from the successful revision 9 helm upgrade; the
+  post-upgrade db-grants hook could not be queried afterward because Helm deletes
+  successful hook Jobs.
+- The OpenShift API was intermittently slow during later read-only status calls; successful
+  per-kind reads and the successful upgrade result are recorded.

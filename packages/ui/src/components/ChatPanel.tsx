@@ -12,6 +12,10 @@ type ChatEntry =
 const sessionIdSchema = z.string().uuid();
 const sessionStorageKey = 'telco-revenue-assurance-chat-session';
 
+interface ChatPanelProps {
+  selectedRunId: string | null;
+}
+
 function getSessionId(): string {
   try {
     const existingSessionId = window.sessionStorage.getItem(sessionStorageKey);
@@ -37,7 +41,7 @@ function errorDetails(error: unknown): { code: string; message: string } {
   };
 }
 
-export function ChatPanel(): ReactElement {
+export function ChatPanel({ selectedRunId }: ChatPanelProps): ReactElement {
   const [sessionId] = useState<string>(getSessionId);
   const [messages, setMessages] = useState<ChatEntry[]>([]);
   const [draft, setDraft] = useState('');
@@ -53,6 +57,7 @@ export function ChatPanel(): ReactElement {
 
     const request = {
       request_id: crypto.randomUUID(),
+      selected_run_id: selectedRunId,
       message,
     } satisfies ChatMessageRequest;
     const assistantEntryId = `assistant-${request.request_id}`;

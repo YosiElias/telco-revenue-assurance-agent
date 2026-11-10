@@ -30,6 +30,11 @@ class ChatMessageRequest(CommonModel):
         description="Idempotency identifier scoped to session_id.",
         examples=["f28fb20a-03b3-4d71-8a5a-6a29ab5cf93c"],
     )
+    selected_run_id: UUID | None = Field(
+        default=None,
+        description="Scoring run currently selected in the dashboard, if any.",
+        examples=["e1462aa5-5f14-4e6d-80cc-aa145b5d44bf"],
+    )
     message: str = Field(
         min_length=1,
         max_length=4000,
@@ -150,10 +155,11 @@ class ChatService:
         session_id: UUID,
         request_id: UUID,
         message: str,
+        selected_run_id: UUID | None = None,
     ) -> ChatMessageResponse:
         """Return the persisted response or create one completed OGX response."""
 
-        message_sha256 = hashlib.sha256(message.encode("utf-8")).hexdigest()
+        message_sha256 = _message_fingerprint(message, selected_run_id)
         existing = await self._load(session_id, request_id)
         if existing is not None and (
             existing.message_sha256 != message_sha256 or existing.status != "rejected"
@@ -172,7 +178,10 @@ class ChatService:
 
             try:
                 reply = await self._ogx_client.create_response(
-                    session_id, message, previous_response_id=previous_response_id
+                    session_id,
+                    message,
+                    previous_response_id=previous_response_id,
+                    selected_run_id=selected_run_id,
                 )
             except OgxRequestRejected:
                 # Persist the rejection so the request ID remains bound to this message.
@@ -189,6 +198,27 @@ class ChatService:
                 created_at=datetime.now(UTC),
             )
             await self._complete(row, response)
+            tool_call_count = reply.tool_call_count or len(reply.tool_calls)
+            logger.info(
+                "chat response completed",
+                extra={
+                    "component": "api",
+                    "session_id": str(session_id),
+                    "client_request_id": str(request_id),
+                    "selected_run_id": str(selected_run_id) if selected_run_id else None,
+                    "ogx_response_id": reply.response_id,
+                    "tool_call_count": tool_call_count,
+                    "tool_calls_truncated": tool_call_count > len(reply.tool_calls),
+                    "tool_calls": [
+                        {
+                            "server_label": tool_call.server_label,
+                            "name": tool_call.name,
+                            "status": tool_call.status,
+                        }
+                        for tool_call in reply.tool_calls
+                    ],
+                },
+            )
             return response
 
     async def _load(self, session_id: UUID, request_id: UUID) -> ChatRequest | None:
@@ -326,7 +356,7 @@ def _existing_response(row: ChatRequest, message_sha256: str) -> ChatMessageResp
     if row.message_sha256 != message_sha256:
         raise ServiceError(
             ErrorCode.IDEMPOTENCY_CONFLICT,
-            "request_id is already used for a different message.",
+            "request_id is already used for different message content or selected-run context.",
         )
     if row.status == "in_progress":
         raise UpstreamError(
@@ -357,3 +387,15 @@ def _database_error() -> UpstreamError:
         "The chat request could not be persisted.",
         retryable=True,
     )
+
+
+def _message_fingerprint(message: str, selected_run_id: UUID | None) -> str:
+    """Bind request idempotency to the selected run while preserving legacy hashes."""
+
+    if selected_run_id is None:
+        # Existing rows and callers without run context use this original hash format.
+        content = message.encode("utf-8")
+    else:
+        content = b"telco-chat-selected-run-v1\0" + str(selected_run_id).encode("ascii")
+        content += b"\0" + message.encode("utf-8")
+    return hashlib.sha256(content).hexdigest()

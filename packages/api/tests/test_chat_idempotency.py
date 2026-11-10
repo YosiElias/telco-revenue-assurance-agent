@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -11,12 +13,18 @@ from uuid import UUID, uuid4
 import pytest
 from api.db.models import ChatRequest
 from api.services.chat import ChatMessageResponse, ChatService
-from api.services.ogx_client import OgxReply, OgxRequestRejected, OgxResponsesClient
+from api.services.ogx_client import (
+    OgxReply,
+    OgxRequestRejected,
+    OgxResponsesClient,
+    OgxToolCall,
+)
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql import ClauseElement, Select
 
 from common.errors import ErrorCode, ServiceError, UpstreamError
+from common.logging import JsonLogFormatter
 
 
 class PersistentChatRows:
@@ -143,16 +151,23 @@ class FakeOgxClient:
     def __init__(self, outcomes: list[OgxReply | Exception] | None = None) -> None:
         self.calls = 0
         self.previous_response_ids: list[str | None] = []
+        self.selected_run_ids: list[UUID | None] = []
         self.outcomes = list(outcomes or [])
         self.started = asyncio.Event()
         self.release = asyncio.Event()
         self.wait_for_release = False
 
     async def create_response(
-        self, session_id: UUID, message: str, *, previous_response_id: str | None = None
+        self,
+        session_id: UUID,
+        message: str,
+        *,
+        previous_response_id: str | None = None,
+        selected_run_id: UUID | None = None,
     ) -> OgxReply:
         del session_id, message
         self.previous_response_ids.append(previous_response_id)
+        self.selected_run_ids.append(selected_run_id)
         self.calls += 1
         self.started.set()
         if self.wait_for_release:
@@ -222,6 +237,78 @@ async def test_changed_message_for_same_session_and_request_id_conflicts() -> No
 
     assert caught.value.code == ErrorCode.IDEMPOTENCY_CONFLICT
     assert client.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_selected_run_is_forwarded_and_bound_to_request_idempotency() -> None:
+    database = PersistentChatRows()
+    session_id = uuid4()
+    request_id = uuid4()
+    selected_run_id = uuid4()
+    client = FakeOgxClient([_reply("resp_first", "run-grounded answer")])
+    service = _service(database, client)
+
+    first = await service.send_message(
+        session_id, request_id, "Summarize this run", selected_run_id=selected_run_id
+    )
+    replay = await service.send_message(
+        session_id, request_id, "Summarize this run", selected_run_id=selected_run_id
+    )
+
+    assert replay.to_wire() == first.to_wire()
+    assert client.calls == 1
+    assert client.selected_run_ids == [selected_run_id]
+    with pytest.raises(ServiceError) as caught:
+        await service.send_message(
+            session_id, request_id, "Summarize this run", selected_run_id=uuid4()
+        )
+    assert caught.value.code == ErrorCode.IDEMPOTENCY_CONFLICT
+    assert client.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_completion_log_correlates_sanitized_tool_trace(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    database = PersistentChatRows()
+    session_id = uuid4()
+    request_id = uuid4()
+    selected_run_id = uuid4()
+    client = FakeOgxClient(
+        [
+            OgxReply(
+                response_id="resp_trace",
+                conversation_id="session",
+                text="Only the final answer is returned.",
+                tool_calls=(
+                    OgxToolCall("data-fetch-tool", "fetch_customer_data", "completed"),
+                    OgxToolCall("prediction-tools", "predict_churn", "completed"),
+                ),
+                tool_call_count=2,
+            )
+        ]
+    )
+    caplog.set_level(logging.INFO, logger="api.services.chat")
+
+    await _service(database, client).send_message(
+        session_id, request_id, "Do not include this question in logs", selected_run_id
+    )
+
+    record = next(
+        record for record in caplog.records if record.getMessage() == "chat response completed"
+    )
+    log_payload = json.loads(JsonLogFormatter().format(record))
+    assert log_payload["session_id"] == str(session_id)
+    assert log_payload["client_request_id"] == str(request_id)
+    assert log_payload["selected_run_id"] == str(selected_run_id)
+    assert log_payload["ogx_response_id"] == "resp_trace"
+    assert log_payload["tool_call_count"] == 2
+    assert log_payload["tool_calls_truncated"] is False
+    assert log_payload["tool_calls"] == [
+        {"server_label": "data-fetch-tool", "name": "fetch_customer_data", "status": "completed"},
+        {"server_label": "prediction-tools", "name": "predict_churn", "status": "completed"},
+    ]
+    assert "Do not include this question" not in json.dumps(log_payload)
 
 
 @pytest.mark.asyncio

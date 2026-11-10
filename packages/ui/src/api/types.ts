@@ -96,7 +96,7 @@ export interface paths {
     put?: never;
     /**
      * Send a message to one durable agent session
-     * @description The first message materializes the specified session in OGX PostgreSQL state; later messages continue only that same session. The backend passes the session_id to OGX and does not choose a session on the caller's behalf.
+     * @description The first message materializes the specified session in OGX PostgreSQL state; later messages continue only that same session. The backend passes the session_id and current selected scoring run to OGX, and does not choose a session or run on the caller's behalf.
      */
     post: operations['sendChatMessage'];
     delete?: never;
@@ -401,6 +401,12 @@ export interface components {
        * @example f28fb20a-03b3-4d71-8a5a-6a29ab5cf93c
        */
       request_id: string;
+      /**
+       * Format: uuid
+       * @description Current scoring run selected in the dashboard; null when no run is selected.
+       * @example e1462aa5-5f14-4e6d-80cc-aa145b5d44bf
+       */
+      selected_run_id?: string | null;
       /**
        * @description Analyst question; arbitrary SQL and endpoint URLs are not interpreted as tool configuration.
        * @example Which customers have high churn class scores in the latest run?
@@ -730,6 +736,7 @@ export interface operations {
       content: {
         /** @example {
          *       "request_id": "f28fb20a-03b3-4d71-8a5a-6a29ab5cf93c",
+         *       "selected_run_id": "e1462aa5-5f14-4e6d-80cc-aa145b5d44bf",
          *       "message": "Which customers have high churn class scores in the latest run?"
          *     } */
         'application/json': components['schemas']['ChatMessageRequest'];
@@ -748,7 +755,7 @@ export interface operations {
       400: components['responses']['ValidationError'];
       401: components['responses']['AuthenticationError'];
       403: components['responses']['AuthorizationError'];
-      /** @description The request ID was previously used with different content. */
+      /** @description The request ID was previously used with different message content or selected-run context. */
       409: {
         headers: {
           [name: string]: unknown;

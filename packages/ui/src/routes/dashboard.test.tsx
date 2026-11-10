@@ -157,9 +157,11 @@ describe('revenue assurance dashboard', () => {
 
   it('shows a pending reply and then the completed REST response', async () => {
     const chatRequest = deferred<Response>();
-    installApiMock(() => chatRequest.promise);
+    const fetchMock = installApiMock(() => chatRequest.promise);
     renderDashboard();
 
+    const runSelector = await screen.findByRole('combobox', { name: 'Select scoring run' });
+    await waitFor(() => expect((runSelector as HTMLSelectElement).value).toBe(runId));
     const input = await screen.findByRole('textbox', { name: 'Ask the revenue assurance agent' });
     fireEvent.change(input, {
       target: { value: 'Which class has the greatest customer dollar weight?' },
@@ -167,6 +169,12 @@ describe('revenue assurance dashboard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send question' }));
 
     expect(await screen.findByRole('status', { name: 'Assistant response pending' })).toBeTruthy();
+    const chatCall = fetchMock.mock.calls.find(([request]) =>
+      String(request).includes('/chat/sessions/'),
+    );
+    expect(JSON.parse(String(chatCall?.[1]?.body))).toMatchObject({
+      selected_run_id: runId,
+    });
     chatRequest.resolve(jsonResponse(chatResponse));
     expect(await screen.findByText(chatResponse.assistant_message)).toBeTruthy();
   });

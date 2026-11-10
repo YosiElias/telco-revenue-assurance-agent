@@ -20,7 +20,7 @@ skills:
     status: pending
   rh-qs-debug-and-deploy:
     status: done
-    completed_at: '2026-11-03T12:57:27'
+    completed_at: '2026-11-09T18:02:18'
     outputs_verified: true
   rh-qs-document:
     status: pending
@@ -30,7 +30,7 @@ skills:
 
 # Pipeline Dashboard — telco-revenue-assurance-agent
 
-> Last updated: 2026-11-03 12:57:27
+> Last updated: 2026-11-09 18:02:18
 
 `██████████████░░░░░░░░░░` 57% (4/7 steps)
 
@@ -57,7 +57,7 @@ flowchart LR
 | 3 | rh-qs-scaffold | ⏳ pending | — | — |
 | 4 | rh-qs-implement | ✅ done | [implementation-manifest.yaml](../pipeline/implementation-manifest.yaml) | 2026-10-26T15:37:30 |
 | 5 | rh-qs-deploy | ⏳ pending | — | — |
-| 6 | rh-qs-debug-and-deploy | ✅ done | [deploy-state.yaml](../pipeline/deploy-state.yaml) | 2026-11-03T12:57:27 |
+| 6 | rh-qs-debug-and-deploy | ✅ done | [deploy-state.yaml](../pipeline/deploy-state.yaml) | 2026-11-09T18:02:18 |
 | 7 | rh-qs-document | ⏳ pending | — | — |
 
 ---
@@ -65,12 +65,16 @@ flowchart LR
 ## ⚠️ Review Before Continuing — rh-qs-debug-and-deploy
 
 - deploy-state.yaml exists in [.rhoai-qs/telco-revenue-assurance-agent/.qs-factory/pipeline/deploy-state.yaml](../pipeline/deploy-state.yaml) with overall_status healthy
-- Review content: 83/83 expected resources are healthy. The no-cap API image is deployed through a guarded patch to `Deployment/api`; the pod diff confirms exactly one API pod changed and no other pod changed. Phase 5 recorded 1/16 checks passed and 15 skipped; grounded chat is blocked because no authenticated OAuth browser session or independent data/tool gate evidence was available. No new chat POST was sent.
-- Read [deploy-report.md](../../../../.tmp/telco-revenue-assurance-agent/debug/deploy-report.md) (local run log, not committed) and [e2e-results.yaml](../../../../.tmp/telco-revenue-assurance-agent/debug/e2e-results.yaml) for the rollout and verification gates
-- Hold documentation until a grounded chat response is verified against the deployed API
+- Review content: health scan is healthy (83/83 expected resources). E2E is not complete: T03 failed, the T04 database-grant fix is deployed with its browser retest pending, and T05–T08 have not run.
+- Read [deploy-report.md](../../../../.tmp/telco-revenue-assurance-agent/debug/deploy-report.md) (local run log, not committed) for root causes and fixes — confirm those fixes went into the quickstart's source, not just onto the cluster
+- Recommend getting a peer engineer review on the applied fixes before continuing
 
 ---
 
-## ⏸ Hold Before Continuing
+## ▶️ Next Step
 
-The API fix is deployed, but chat has not been verified end to end. Use an authenticated OAuth session, confirm the test plan's data/tool prerequisites, and submit a fresh chat request before generating the final quickstart documentation. Retrying the original failed request ID can still hit its existing `in_progress` guard.
+**Complete E2E retesting** — Retest T04 after the database-grant rollout, then continue with T05–T08 if T04 passes. Update the deploy report before starting documentation.
+
+```
+T04 → T05 → T06 → T07 → conditional T08
+```

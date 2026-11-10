@@ -105,6 +105,19 @@ data:
       app.qoe_samples
     TO telco_data_ro;
 
+    -- Expose only the prediction columns used by the data-fetch allowlist.
+    GRANT SELECT (
+      prediction_id,
+      scoring_run_id,
+      model_type,
+      customer_id,
+      transaction_id,
+      class_id,
+      is_fraud,
+      score,
+      model_version
+    ) ON app.predictions TO telco_data_ro;
+
     GRANT SELECT, INSERT, UPDATE ON
       app.customers,
       app.billing_cycles,

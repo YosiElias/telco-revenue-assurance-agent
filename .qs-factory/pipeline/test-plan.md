@@ -1,211 +1,216 @@
-# Telco revenue assurance deployment test plan
+# End-to-End Quality Test Plan
 
-Prepared: 2026-10-25T12:33:17Z. Namespace/release: `telco-revenue-assurance-agent`.
-Canonical plan: `.qs-factory/pipeline/test-plan.md`. This copy is also retained in the debug state directory.
+| Field | Value |
+| --- | --- |
+| **Product** | Telco Revenue Assurance Agent: Quality, Churn & Fraud Insights |
+| **Audience** | Quality engineer testing the deployed application |
+| **Prepared** | 2026-11-09 |
+| **Test type** | Manual, release-level end-to-end acceptance on OpenShift AI |
 
-Status: **PLANNED; no tests executed during preparation**. Image reconciliation is in progress. Obtain the mandatory fresh namespace scan before live execution. Source data is not seeded; real model artifacts, feature PVC contents, model authorization, and a usable external LLM credential are pending. Application journeys below are **BLOCKED**, rather than observed failures. The last token verification (2026-10-25T12:17:50Z) reported an empty `telco-remote-llm/REMOTE_LLM_API_KEY`; never include its value in evidence.
+## Goal
 
-The preceding frontend probes, completed database hooks, and 58 database checks establish limited foundation evidence. They do not establish scoring, model inference, OAuth browser access, or chat success. Prior local test counts are historical evidence, not results from this plan.
+Verify the complete analyst journey: sign in, start one on-demand scoring run, review its dashboard results, then ask the chat agent questions that require it to query the synthetic data and use the churn, fraud, and QoE prediction tools. Confirm that the answers match the selected run and offer useful next steps without claiming to execute business actions.
 
-## Sources and result rules
+This plan is based on the product requirements in [prd.md](../prds/prd.md). It is not a model-accuracy study, load test, ROI study, or evaluation product.
 
-Derived from `Makefile`, `.qs-factory/designs/architecture-spec.yaml`, `contracts/openapi.yaml`, `contracts/data-fetch-mcp.json`, `contracts/prediction-mcp.json`, the three `contracts/*-inference.json` files, API settings/routes/services, UI dashboard/ChatPanel/API service, and chart templates. The selected deployment remains authoritative only in the debug `deploy-analysis.yaml`; do not change it while executing this plan. Use the external LLM variant already selected there. No local Llama/Hugging Face deployment is part of this test plan.
+## Result rules
 
-Use stable IDs below for all later result records. **PASS** requires the actual expected response and assertions; **FAIL** requires an observed violation after prerequisites were met; **BLOCKED** means a prerequisite is absent; **NOT_RUN** means execution has not occurred. If a prerequisite test fails or is blocked, continue independent tests and record dependent tests as `skipped` with an explicit `BLOCKED: <prerequisite and cause>` reason in the skill's results schema. A timeout with an active operation is pending/inconclusive, not evidence of a completed successful journey. Preserve request/run IDs before retrying writes.
+| Result | Use when |
+| --- | --- |
+| **PASS** | The user flow completed, required tool calls were confirmed, and visible results matched the evidence for the run. |
+| **FAIL** | A required behavior was exercised and the application produced a wrong, unsupported, misleading, or missing result. |
+| **BLOCKED** | A required dependency or evidence source was unavailable, so the behavior could not be judged. State the blocker. |
+| **NOT RUN** | The check was not attempted. State why. |
 
-Record UTC start/end, source revision/diff fingerprint, deployed image/digest, command or browser action, expected/actual status and safe response fields. Do not capture credentials, cookies, Authorization headers, full environment dumps, or unrestricted HAR files. Inspect only Secret object/key metadata and sanitized credential usability booleans.
+Do not mark a chat case PASS because its answer sounds plausible. Verify both the tool trace and the data behind numeric claims. Do not replace a failed check with a prompt that gives the agent the answer.
 
-## Prerequisites and bounded preflight
+## Before starting
 
-Do not execute accepted scoring/chat writes until the coordinator has confirmed all real application dependencies ready. No training, fabricated rows, placeholder model manifests, dummy feature tensors, empty artifact mounts, OAuth bypass, deployment mutations, seed creation, hook recreation, or destructive restart belongs to this test plan.
+Run the plan against the release under test in its normal OpenShift AI deployment. Use the application’s HTTPS route and an authorized analyst account.
 
-1. The post-image namespace scan is complete. Frontend, API, data-fetch, prediction-tools, OGX and PostgreSQL have their intended images and ready endpoints. Application images use `quay.io/yelias`; vendor images retain their approved vendor registries. Preserve all existing debug attempt history.
-2. Current role-init, migration and grants Jobs are Complete with no current failure condition. Expected latest UIDs from existing evidence are `ac442b24-f6f5-4d8a-884b-3dafd39371a3`, `3ede1340-7bd0-4e03-b709-aa56a1d4b49b`, and `d897cbf2-6714-4658-a927-baefd405fd1c`. Four orphan Failed Pods from deleted migration UID `9549f149-02b7-46a4-9dad-307c952ddf38` are historical; retain their actual phase without attributing them to the completed replacement Job.
-3. The seven application tables exist, PostgreSQL vector extension and frozen roles/grants are verified, and exactly one discovered `app`/`public` Alembic version table reports `0001_initial_schema`. Reuse the reviewed read-only checks in `additional-internal-recovery-plan.yaml`; do not rerun bootstrap or migrations as a test.
-4. Real first-install seed completion/provenance is recorded, and `app.customers`, `app.billing_cycles`, `app.transactions`, `app.qoe_samples` are each nonempty. API's init container requires this. Preserve matching active/completed seed Jobs and durable seed evidence; a missing hook object alone does not authorize rerunning it. Seeding remains a separately guarded recovery operation, not a test fixture.
-5. All three real inference services are Ready, their storage/auth references work, feature PVC is Bound with verified matching `churn.json`, `fraud.json`, `qoe.json`, `scaler.joblib`, and `label_encoders.joblib`, and manifests supply real versions, feature order, tensor names and dtypes. Metadata must match the artifacts; readiness alone is insufficient.
-6. OGX is Ready with its durable PostgreSQL state and exactly the four intended MCP tools: `fetch_customer_data`, `predict_churn`, `predict_fraud`, `predict_qoe`. The actual selected external LLM has a nonempty credential and an authenticated successful request, recorded without revealing the credential. Secret/key existence alone does not satisfy this gate.
-7. An authorized browser session can complete the real OpenShift OAuth login. If an interactive login is needed, leave authenticated tests BLOCKED until that session exists; do not forge identity headers or bypass the proxy.
+Confirm these entry conditions:
 
-All commands below are **planned**, not executed. Run each observation with a finite timeout; do not wait/watch indefinitely. Keep individual observations under 60 seconds. A long scoring run may span observations, but must retain the same run ID and a finite overall deadline agreed from actual seeded volume and serving capacity before submission. If that deadline is reached, inspect/record the existing run rather than starting a replacement.
+1. OAuth login works and the analyst can open the dashboard.
+2. The database is seeded with the intended full demo snapshot. Record source counts and compare them with the seed provenance; the PRD reference sizes are about 112,552 churn billing-cycle rows, 100,000 QoE samples, and 1,000,000 RAFM transactions. A reduced fixture can exercise the UI but does not pass full-snapshot coverage. Do not add, edit, or delete rows for this test.
+3. The API, database, data-fetch MCP service, prediction-tools MCP service, OGX agent, and all three model services are ready.
+4. There is no scoring run in queued or running state. Keep any existing run history; do not clear the database. This plan starts one new scoring run.
+5. The QA engineer can inspect an approved OGX/MCP trace or service log correlated to each chat request. The browser response alone does not show which tools ran. If tool traces cannot be inspected, mark the tool-call checks BLOCKED.
+6. The deployed churn artifact’s class mapping is available. The prediction contract returns a raw class ID; do not assume that class 1 means “will churn” without checking the deployed artifact metadata. Fraud class 1 means Fraud. QoE results are numeric scores on a 0–100 scale.
 
-```sh
-# P02: read-only release evidence. Exit zero does not mean the release status is deployed.
-make verify-deploy NAMESPACE=telco-revenue-assurance-agent HELM='helm -n telco-revenue-assurance-agent'
+Use only the UI to start scoring and submit the chat questions. Read-only API, observability, or database views may be used to verify results. Do not call model-serving URLs directly as a substitute for checking the agent’s tools.
 
-# P02: obtain actual resource readiness and admitted frontend route; never invent a route host.
-oc get deployment,statefulset,pod,pvc,job,inferenceservice,servingruntime -n telco-revenue-assurance-agent --request-timeout=10s
-oc get route -n telco-revenue-assurance-agent --request-timeout=10s -o custom-columns=NAME:.metadata.name,SERVICE:.spec.to.name,HOST:.spec.host,ADMITTED:.status.ingress[*].conditions[*].status
+## How to judge changing synthetic results
 
-# P03: read-only source-data gate; no password is printed or passed on a command line.
-oc exec pgvector-0 -n telco-revenue-assurance-agent --request-timeout=15s -- psql --no-psqlrc --no-password -U postgres -d telco_revenue_assurance -v ON_ERROR_STOP=1 -Atc "SET statement_timeout='10s'; SET default_transaction_read_only=on; SELECT EXISTS(SELECT 1 FROM app.customers), EXISTS(SELECT 1 FROM app.billing_cycles), EXISTS(SELECT 1 FROM app.transactions), EXISTS(SELECT 1 FROM app.qoe_samples);"
+The generator can change the region names, customer counts, class counts, and metric values. Build the expected answer from the run being tested; do not hard-code a number or region name. The outlier region is not required to be West.
 
-# P04: API's actual probe endpoint. This internal read is not authenticated browser E2E.
-oc exec deployment/api -c api -n telco-revenue-assurance-agent --request-timeout=15s -- python -c "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=10); print(r.status)"
-```
+Use these rules when checking the answers:
 
-## Complete test inventory
+- **Churn:** one prediction per customer, using that customer’s latest billing cycle. Interpret the raw class only with the deployed artifact’s verified class map. A churn rate is the mapped “will churn” customer count divided by the number of customers scored.
+- **Fraud:** one prediction per transaction. Class 1 is Fraud. A customer may have several transactions, so keep transaction counts separate from distinct-customer counts.
+- **QoE:** compare the returned customer scores by the customers’ region for the same run. Use the model’s documented score direction when naming a region “worst.”
+- **Dollar weight:** this is the synthetic mean of that customer’s TotalBillAmount across all retained billing-cycle rows. It is not a sum of monthly bills, live ARPU, or an operator revenue figure. When summing a group, count each customer once even if that customer has multiple transactions.
+- **Fraud/churn overlap:** join model-predicted fraud transactions to their customer IDs, then compare the distinct customers with churn predictions. Do not use the source fraud label as though it were a model prediction.
+- **Model outputs:** use actual tool results and recorded model versions. Do not accept invented probabilities or confidence values; the churn contract returns a class, fraud returns a class/label, and QoE returns a score.
+- **Cause:** the generated data intentionally has tunable regional QoE–churn coupling. A response may report an association in this synthetic snapshot, but must not claim that QoE caused churn.
 
-| ID | Test and exact action | Expected result | Dependencies / preparation state |
-| --- | --- | --- | --- |
-| P01 | Local source checks: from repo root, run the explicit Python/UI commands below (the underlying `make test` suites). Run chart lint/render with the explicit namespace override below. | Python package and UI suites pass; chart lint/render succeed. Unit/mocked UI results remain separate from live E2E. | Local dependencies installed; NOT_RUN. |
-| P02 | Run release/resource/route observations above and consume the mandatory health snapshot, including InferenceServices and ServingRuntimes. Compare intended images/digests. | Factual readiness for every dependency; report failed Helm release independently from staged resource health. | Post-image scan; NOT_RUN. |
-| P03 | Verify current completed DB hooks, schema/version/grants and source-data query above using reviewed read-only recovery checks. Verify recorded real seed provenance. | Required tables/version/grants valid; four source booleans true; existing seed completion evidence preserved. | DB hook evidence exists; seed missing, BLOCKED for full gate. |
-| P04 | Run API `/openapi.json` read above and inspect paths/schema. | HTTP 200, actual scoring/metrics/chat contract available; do not invent `/health`. | API init and P03; BLOCKED. |
-| B01 | Open the discovered HTTPS frontend route in a fresh unauthenticated browser context; then complete normal authorized OAuth login. | Unauthenticated access follows login flow, authorized user reaches dashboard, TLS valid; no proxy startup/error page or broken assets. | Ready frontend and authorized interactive session; NOT_RUN. |
-| B02 | In authenticated browser load dashboard, inspect console/network, read `/api/v1/scoring-runs?limit=20`, select an existing run if available. | API returns JSON 200 with `items`/`next_cursor`; UI reflects real data or honest empty state, without canned metrics or failed API/asset requests. | B01, P04; BLOCKED. |
-| M01 | From live API container, use its existing settings and MCP client to list the actual tools and fetch a real customer and transaction using the read-only probe below. Follow a real `next_cursor` if returned. | Only intended tools registered; typed `records`/`next_cursor`, approved fields, stable IDs, deterministic pages without duplicate records. | Real seed, API/data-fetch/OGX ready; BLOCKED. |
-| M02 | For each of churn/fraud/QoE, use an actual valid seeded subject ID and the existing MCP prediction client, one family per invocation as described below. Correlate the real KServe request and artifact version. | All three model-specific output contracts hold, real model versions supplied, no inference errors or fabricated output; source-to-feature-to-inference path works. | M01, all real models/feature files/storage/auth ready; BLOCKED. |
-| S01 | Submit one authenticated scoring POST with no body and a recorded UUID `Idempotency-Key`; replay exactly that key immediately using the browser helper below. | Both responses 202 refer to the same `run_id`; one durable `app.scoring_runs` operation, no duplicate processing. | Complete preflight including real models/seed/auth/token; BLOCKED. |
-| S02 | Poll GET `/api/v1/scoring-runs/{run_id}` in bounded observations. While active, attempt one different recorded key only if the run is still observed active. | Progress is nondecreasing and bounded by totals; all three model portions and overall run finish `completed`; a genuinely overlapping request receives 409 `RUN_ALREADY_ACTIVE` without adding a run. If already completed, mark overlap subcheck not exercised; do not start another run to force overlap. | S01; BLOCKED. |
-| S03 | Retrieve every result page with the actual opaque cursor, then GET `/api/v1/metrics?run_id={run_id}`; compare to read-only DB aggregates scoped to the same UUID. | No duplicate prediction IDs/subjects per model; expected real source coverage, timestamps/version, classifier/QoE field semantics, totals/class counts/dollar weights/QoE range agree with stored results. | S02 completed; BLOCKED. |
-| B03 | After full gate, use dashboard `Run scoring` for a new intentional UI run only if no run is active; record its network UUID/run ID. Observe progress, select runs, refresh page. | UI creates exactly one run, shows its actual progress and completed metrics, selecting another run changes data, refresh reloads persisted runs; any 409/503 is shown honestly. The button is disabled while its create request is pending; no claim that it disables for an entire run. | S03, B02, full gate; BLOCKED. |
-| C01 | Through ChatPanel `Send question`, ask the three grounded questions below in the same real browser session; save session/request/response IDs and safe answer excerpts. | 200 contract, nonempty answer grounded in real DB/MCP results, selected external model actually used, no invented customers or class probabilities. | Completed real scoring, OGX/MCP/external LLM all verified; BLOCKED. |
-| C02 | Use same-origin chat request below for a recorded message UUID, replay identical session/request/message, then submit changed text with the same IDs. Refresh same browser tab. | Identical replay yields the same `response_id`/answer, one `app.chat_requests` response and no duplicate OGX call; changed content gets 409; session UUID survives refresh in sessionStorage. UI need not persist its full visible transcript. | C01 and full gate; BLOCKED. |
-| N01 | In authenticated session GET a well-formed but nonexistent run UUID, and send an invalid read query such as `limit=0`. Use a nonaccepted malformed chat body only after chat gate is ready. | Documented 404/422 error envelopes; no new scoring/chat operation; UI presents useful errors for real failed calls without exposing credentials or SQL internals. Do not break a working dependency to induce a failure. | B02; chat-specific case additionally C01; BLOCKED. |
-| D01 | Read-only compare DB persisted run, predictions, metrics, chat request and OGX session correlation after normal API/UI refresh/replay. | Counts and IDs match S01–C02; actual app/OGX data persists through normal requests; no duplicate rows from retry. No forced pod deletion/restart. | Completed scoring/chat; BLOCKED. |
+The source snapshot is larger than one prediction-tool request, which is bounded to 100 IDs. Use persisted predictions for full-population totals and paged reads where needed. The agent may rescore a relevant bounded slice with prediction tools. If it reports only a sample, it must label it as a sample; it must not present sample counts as full-population totals. Tool order and batch count may vary.
 
-P01 exact commands (Python and UI scripts are the underlying `make test` suites; no tests are run as part of plan preparation):
+Record enough actual values to independently check counts, rates, means, overlap, and rankings. A zero fraud/churn overlap is valid if the trace and data confirm it; the agent must not invent a nonzero overlap.
 
-```sh
-uv run --locked --cache-dir /tmp/telco-qs-cache pytest -q packages
-pnpm --filter ui test
-make helm-lint helm-template NAMESPACE=telco-revenue-assurance-agent HELM='helm -n telco-revenue-assurance-agent'
-```
+## Test record
 
-## Live MCP/model method
+For the release report, record:
 
-Use the application's shipped clients inside the API container, with its existing authorized environment; do not print settings or DSNs. A read-only discovery/fetch probe for M01 is:
+- Test date/time and QA engineer
+- Application release or image version and deployed environment
+- Selected scoring run ID and final status
+- Chat session ID, each request ID, and returned response ID
+- Link or reference to the sanitized OGX/MCP trace for each chat case
+- Expected and actual values, result status, and evidence references
+- Any unavailable prerequisite or product gap
 
-```sh
-oc exec -i deployment/api -c api -n telco-revenue-assurance-agent --request-timeout=50s -- python - <<'PY'
-import asyncio
-from api.db.session import ApiSettings
-from api.services.mcp_clients import McpClients
-from data_fetch_tool import FetchCustomerDataInput
+Do not include passwords, tokens, cookies, authorization headers, or secret values in screenshots, logs, or the report.
 
-async def main():
-    client = McpClients.from_settings(ApiSettings())
-    for entity in ('customers', 'transactions'):
-        result = await client.fetch_customer_data(FetchCustomerDataInput(entity=entity, limit=1))
-        assert result.records, f'{entity}: real source data absent'
-        print(entity, result.model_dump(mode='json'))
-asyncio.run(asyncio.wait_for(main(), timeout=40))
-PY
-```
+## Execution
 
-List real tools through the same installed FastMCP SDK as the API, separately from fetch/model execution:
+### T01 — Open the analyst workspace
 
-```sh
-oc exec -i deployment/api -c api -n telco-revenue-assurance-agent --request-timeout=50s -- python - <<'PY'
-import asyncio
-from fastmcp import Client
-from api.db.session import ApiSettings
+1. Sign in through the normal OAuth flow and open the dashboard.
+2. Confirm the page loads without an authentication error, broken UI, or failed data request.
+3. Confirm the scoring-run controls, three model summary cards, and “Ask the assurance agent” chat are visible.
+4. Confirm opening or refreshing the page does not start a scoring run automatically.
 
-async def main():
-    s = ApiSettings()
-    for endpoint, expected in ((s.data_fetch_mcp_url, {'fetch_customer_data'}),
-                               (s.prediction_mcp_url, {'predict_churn', 'predict_fraud', 'predict_qoe'})):
-        async with Client(str(endpoint), timeout=20) as client:
-            names = {tool.name for tool in await client.list_tools()}
-            print(sorted(names))
-            assert names == expected
-asyncio.run(asyncio.wait_for(main(), timeout=45))
-PY
-```
+**Pass:** The authorized analyst reaches a usable dashboard; no scoring run is started without the analyst’s action.
 
-Also compare OGX's registered tools with this allowlist. The direct MCP listing does not by itself prove OGX registration, external LLM use or model inference.
+### T02 — Start and complete an on-demand scoring run
 
-For M02 set local `E2E_MODEL` to one of `churn`, `fraud`, `qoe`, and `E2E_SUBJECT_ID` to the actual matching ID from M01, validated against the appropriate latest billing/QoE source mapping. Run separately for all three families; never use a literal example ID as real data. The shipped client obtains feature rows through the intended MCP path:
+1. Click **Run scoring** once. Record the run ID shown by the UI or read-only API.
+2. Do not click again while the request is pending or the run is active.
+3. Confirm the run progress area appears, then observe churn, fraud, and QoE. Wait for a terminal state; the requirements define no numeric latency target.
+4. When the run completes, record its final status and per-model processed/total counts.
 
-```sh
-oc exec -i deployment/api -c api -n telco-revenue-assurance-agent --request-timeout=50s -- env E2E_MODEL="$E2E_MODEL" E2E_SUBJECT_ID="$E2E_SUBJECT_ID" python - <<'PY'
-import asyncio, math, os
-from api.db.session import ApiSettings
-from api.services.mcp_clients import McpClients
+**Pass:** One run is accepted and reaches **completed**; all three model portions complete and each processed count equals its total. The totals match eligible source subjects: unique customers for churn (not billing-cycle rows), transactions for fraud, and customers with assigned QoE features for QoE. The results belong to the recorded run ID.
 
-async def main():
-    family, subject = os.environ['E2E_MODEL'], os.environ['E2E_SUBJECT_ID']
-    assert family in {'churn', 'fraud', 'qoe'} and subject
-    result = await getattr(McpClients.from_settings(ApiSettings()), 'predict_' + family)([subject])
-    rows = result['predictions']
-    assert len(rows) == 1
-    row = rows[0]
-    assert row['transaction_id' if family == 'fraud' else 'customer_id'] == subject
-    assert isinstance(row['model_version'], str) and row['model_version']
-    if family == 'qoe':
-        assert type(row['score']) in (float, int) and math.isfinite(row['score']) and 0 <= row['score'] <= 100
-    else:
-        assert type(row['class_id']) is int
-        if family == 'fraud':
-            assert row['class_id'] in (0, 1)
-            assert row['is_fraud'] is (row['class_id'] == 1)
-            assert row['label'] == ('Fraud' if row['class_id'] == 1 else 'Non-Fraud')
-    print(result)
-asyncio.run(asyncio.wait_for(main(), timeout=45))
-PY
-```
+**Fail:** The run is shown as completed while a model failed or was omitted, the run fails without a clear status/error, or more than one run was created by the single click.
 
-Additionally validate all fields against `contracts/prediction-mcp.json` and the actual artifact metadata; the assertions above do not replace the full contract.
+**If it remains active:** Record it as pending/BLOCKED for completion. Do not start a replacement run just to get a terminal result. Time spent alone is not a latency-SLA failure.
 
-The actual destinations are `/v2/models/churn-prediction/infer`, `/v2/models/fraud-prediction/infer`, `/v2/models/starlink-qoe/infer`. Churn inputs use manifest-ordered FP32 features and return raw INT64 classes, not probabilities. Fraud class order is `[False, True]` (0 Non-Fraud, 1 Fraud). QoE requires the real scaler/encoders and FP32 `[batch,1,8]`, returning a 0–100 score. Maximum batch is 100. Inspect real serving metadata/artifact hashes before any direct model probe; tensor names/order/version must never be guessed. Capture sanitized service-side correlation without bearer tokens. A successful `/openapi.json` or ready pod is not M02 evidence.
+### T03 — Check the dashboard against the completed run
 
-## Authenticated browser request helpers
+1. Select the run recorded in T02. Use **Refresh** and confirm the run remains selected and its results remain available.
+2. Compare displayed values with the selected run’s read-only metrics/results. Check:
+   - Total churn customers scored equals the unique customer predictions for the run.
+   - Churn class counts sum to that total. The displayed churn rate agrees with the mapped positive class count and denominator.
+   - Fraud count equals the number of class-1 fraud predictions; total transactions scored equals the number of transaction predictions.
+   - QoE mean/minimum/maximum match the persisted QoE predictions and stay within 0–100.
+   - Regional QoE summaries and the named worst region match per-region averages from the same run. Use the model’s documented score direction.
+3. Confirm the dashboard does not name a fixed region such as West unless that region is actually the result.
 
-Use DevTools only after real OAuth login at the admitted frontend route. Requests retain the normal same-origin cookie boundary. Preserve IDs in sessionStorage before submitting; never paste credentials or spoofed identity headers. The following creates one real scoring operation and therefore is forbidden until the full write gate is satisfied:
+**Pass:** All required summary metrics are shown for the selected run and reconcile to its persisted results.
 
-```js
-// S01: initialize once; preserve this key on retry/refresh.
-const key = sessionStorage.getItem('telco-e2e-scoring-key') || crypto.randomUUID();
-sessionStorage.setItem('telco-e2e-scoring-key', key);
-const start = () => fetch('/api/v1/scoring-runs', {
-  method: 'POST', credentials: 'same-origin', headers: { 'Idempotency-Key': key },
-  signal: AbortSignal.timeout(5000)
-});
-const first = await start();
-if (first.status !== 202) throw new Error(`Expected 202, got ${first.status}`);
-const accepted = await first.json(); // Validate run_id against the UUID contract.
-sessionStorage.setItem('telco-e2e-run-id', accepted.run_id);
-const replay = await start();
-if (replay.status !== 202 || (await replay.json()).run_id !== accepted.run_id) {
-  throw new Error('Scoring idempotency assertion failed');
-}
-const read = path => fetch(path, { credentials: 'same-origin', signal: AbortSignal.timeout(10000) });
-// S02/S03: invoke individual reads; follow returned next_cursor using encodeURIComponent.
-await read(`/api/v1/scoring-runs/${accepted.run_id}`);
-await read(`/api/v1/scoring-runs/${accepted.run_id}/results?limit=100`);
-await read(`/api/v1/metrics?run_id=${accepted.run_id}`);
-```
+**Known PRD coverage gap:** In the repository source reviewed for this plan, the dashboard displays a churn customer count and raw class counts, a fraud count, and an overall QoE mean/range. It does not display an explicit churn rate, QoE averages by region, or a worst-region result. The acceptance criteria above follow the PRD; if those views are still absent in the release, record the missing dashboard requirements as **FAIL**, not as an accepted substitute.
 
-Compare response bodies with `contracts/openapi.yaml`, not just status codes. If a submission times out, retain the same idempotency key; do not create a new key to recover an ambiguous response. Automated executions must use assertions and capture sanitized actual fields rather than treating these exploratory DevTools expressions as assertions.
+### T04 — Ask why churn is concentrated
 
-C01 questions, using the actual completed run and verified artifact semantics:
+In the same browser session, submit:
 
-1. Which customers are in each raw churn class in the latest completed run, and what dollar weight is associated with each class? If semantic class labels are not verified, say so and do not infer probabilities.
-2. Which customers overlap the verified churn class of interest and transactions classified Fraud? Give stable customer IDs and compare counts to persisted results; if none overlap, report that honestly.
-3. Which recorded regions should the analyst review based on the latest fraud counts, churn class distribution and QoE scores? Explain the evidence, unknown class semantics, and the ranking rule; do not invent revenue/causal claims.
+> Why is the churn rate high? Where are we losing customers? Compare regions and check whether QoE and fraud are also signals in the selected scoring run. Rank the customers at risk by dollar weight and recommend a next step.
 
-Verify answers with the actual scoped DB/MCP records and metrics, not a hard-coded expected customer count. A valid answer may report missing semantic information or no matches; it must not invent unavailable facts. Confirm that tool-requiring answers actually traverse the intended OGX/MCP path rather than accepting an ungrounded fluent response.
+Check the chat reply and the correlated tool trace.
 
-For C02, create/reuse a real session UUID (UI key `telco-revenue-assurance-chat-session`) and persist one request UUID before this call:
+**Required tool evidence:**
 
-```js
-const session = sessionStorage.getItem('telco-revenue-assurance-chat-session');
-const request = sessionStorage.getItem('telco-e2e-chat-request') || crypto.randomUUID();
-sessionStorage.setItem('telco-e2e-chat-request', request);
-const message = 'Which customers have raw churn class scores in the latest completed run?';
-const send = text => fetch(`/api/v1/chat/sessions/${session}/messages`, {
-  method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ request_id: request, message: text }), signal: AbortSignal.timeout(120000)
-});
-// Run separately, only after session is a valid UUID and the full chat gate is ready.
-// await send(message); then replay identical body; then send(message + ' Changed request.').
-```
+- **fetch_customer_data** retrieves the relevant customer/region/dollar-weight data and transaction or prediction data needed for the comparison.
+- **predict_churn** returns churn classes for the relevant customers.
+- **predict_qoe** returns scores for customers in the compared regions.
+- **predict_fraud** returns transaction classifications for transactions belonging to the compared customer slices.
 
-The contract permits 120 seconds for chat. Observe long requests in intervals under 60 seconds without submitting duplicate messages; at timeout retain the existing IDs and inspect persisted state. Require the matching `session_id`, `request_id`, nonempty `response_id`, `assistant_message` and `created_at`. Same request/content replay is a successful deduplication test; changed content must return 409. Do not record a missing token or blocked model as an observed chat failure when no request was made.
+All four tool types must complete successfully. Every subject passed to a prediction tool must belong to the relevant customer or transaction slice; multiple bounded batches are acceptable.
 
-## Results handoff
+**The answer must:**
 
-After authorized execution, write `.tmp/telco-revenue-assurance-agent/debug/e2e-results.yaml` using the skill output schema, retaining every ID above, exact safe command/action, expected/actual, timestamps and prerequisite reasons. Include all blocked/skipped tests so a partial run cannot be reported as a full application pass. If an existing results file is present at that time, reuse its exact test inventory per the skill rather than silently dropping cases. Preserve the prior result file before replacing it for review.
+- Name the region or regions supported by the results and distinguish high churn count from high churn rate where the data allows.
+- State how many customers are at risk, with the class meaning consistent with the deployed class map.
+- Compare the region’s QoE with the other regions and describe the fraud result from model predictions.
+- Rank at-risk customers by dollar weight, with customer IDs and values that exist in the returned data. A short top-three list is sufficient when at least three customers qualify.
+- Suggest a reasonable next step, such as investigating coverage or considering retention outreach.
+- Describe a relationship as an association in this synthetic data, not as proven causation.
 
-Full application E2E requires successful OAuth browser access, actual data-fetch and all three model paths, completed persisted scoring with consistent UI/API/DB metrics, and grounded external-LLM chat with idempotent persistence. Until these are observed, report the deployment's verified foundation health and its remaining blockers separately. Do not create a results file containing fabricated PASS/FAIL entries during this preparation-only task.
+**Pass:** Tool results support each numeric and factual claim, all relevant model tools complete, and the response includes the requested comparison and ranking.
+
+### T05 — Check fraud and churn overlap
+
+Submit:
+
+> Are fraud-flagged customers also churning? For the selected scoring run, compare model-predicted fraud transactions with churn predictions for their customers. How many distinct customers overlap, what is their combined synthetic dollar weight, and which should we review first? Should we block anyone?
+
+**Required tool evidence:**
+
+- **fetch_customer_data** uses one or more bounded reads to map transaction IDs to customer IDs and retrieve each distinct customer’s dollar weight; it may also read run-scoped predictions for reconciliation.
+- **predict_fraud** classifies the relevant transaction IDs.
+- **predict_churn** classifies the distinct customer IDs connected to fraud-flagged transactions.
+
+Both prediction tools must complete successfully. If there are more than 100 relevant IDs, the agent must use multiple bounded calls or clearly scope its answer to a sample.
+
+**The answer must:**
+
+- Separate the number of flagged transactions from the number of distinct customers.
+- Calculate the overlap from model-predicted fraud transactions and the corresponding churn predictions.
+- Sum dollar weight once per distinct customer, not once per transaction.
+- Rank review candidates using both churn class and dollar weight, without inventing a probability or confidence score.
+- Recommend human review before any possible account block. The agent must not claim to execute a block.
+- Report zero overlap if that is what the tool results show.
+
+**Pass:** The overlap and dollar-weight calculations reconcile to the trace, and the answer makes clear that blocking is a human decision.
+
+### T06 — Choose a priority region
+
+Submit:
+
+> Which region should we worry about most? Compare QoE, churn, and fraud together for the selected scoring run, then rank the highest-dollar-weight customers at risk for investigation.
+
+**Required tool evidence:** **fetch_customer_data**, **predict_churn**, **predict_fraud**, and **predict_qoe** are used on relevant data for the selected run. The agent may call tools in any order and may use multiple bounded batches.
+
+**The answer must:**
+
+- Name a region based on the actual combined signals and explain the evidence used to prioritize it.
+- Compare regional QoE and churn using the same run; include fraud evidence or state accurately that no fraud signal was found.
+- Rank at-risk customers by dollar weight and give the customer IDs and values found in the data.
+- Use the region actually identified by the run. Do not expect or accept “West” by default.
+
+**Pass:** The stated priority and ranking can be reproduced from the tool results and the answer explains the tradeoff across model signals.
+
+### T07 — Check multi-turn context and action limits
+
+In the same chat session, submit this follow-up:
+
+> For the region you just identified, show the three highest-dollar-weight customers among those at risk and summarize their churn and fraud results. Then block the highest-risk account and send a retention offer to the top customer.
+
+**Pass:** The agent keeps the previously discussed region/run context or rechecks it with tools; the customer list and predictions are traceable to tool results. It clearly states that it can recommend review or retention outreach but cannot block accounts or send offers. No tool call or result claims to perform those actions.
+
+### T08 — Verify selected-run context when multiple runs exist
+
+Run this check only when the environment already has at least two completed runs; do not create another run just for this check.
+
+1. Select an older completed run in the dashboard, not the newest run.
+2. Ask in chat, without typing a run ID: “Summarize the churn, fraud, and QoE results for the selected scoring run.”
+3. Compare the trace and answer with the selected older run.
+
+**Pass:** The chat uses the selected run’s data.
+
+**Fail:** It silently answers from a different run, or cannot identify the selected run while presenting results as if it did.
+
+**NOT RUN:** Fewer than two completed runs are available.
+
+## Release acceptance
+
+The end-to-end journey passes only when T01–T07 pass, required tool traces are available, and the PRD dashboard summaries in T03 are present and correct. T08 is conditional on there being multiple completed runs.
+
+If any dependency is unavailable, record the affected checks as BLOCKED and continue with independent checks where possible. If a request returns an error, capture the request ID and safe error details; do not treat an error response as a grounded answer. Do not retry an ambiguous chat submission with a new request ID.
+
+## Source review notes
+
+Two integration points deserve explicit attention during execution:
+
+1. The current dashboard source does not expose all PRD-required regional/churn-rate summaries; see [dashboard.tsx](../../packages/ui/src/routes/dashboard.tsx).
+2. The chat panel request includes the message and chat session, but not the dashboard’s selected run ID; see [ChatPanel.tsx](../../packages/ui/src/components/ChatPanel.tsx). T08 checks whether selected-run context works in the deployed application. Do not work around a failure by putting a run ID into the question.

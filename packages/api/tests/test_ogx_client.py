@@ -12,6 +12,7 @@ from api.services.ogx_client import (
     OgxReply,
     OgxRequestRejected,
     OgxResponsesClient,
+    OgxToolCall,
 )
 
 from common.errors import UpstreamError
@@ -42,6 +43,24 @@ def _response_body(session_id: UUID, previous_response_id: str | None = None) ->
         "output": [
             {"type": "function_call", "name": "fetch_customer_data", "arguments": "{}"},
             {"type": "function_call_output", "output": "internal tool output"},
+            {
+                "id": "mc_01J8Z2N5M9K9",
+                "type": "mcp_call",
+                "server_label": "prediction-tools",
+                "name": "predict_churn",
+                "arguments": '{"customer_ids":["CUST0000001"]}',
+                "output": "private prediction output",
+                "status": "completed",
+            },
+            {
+                "id": "mc_01J8Z2N5M9KA",
+                "type": "mcp_call",
+                "server_label": "data-fetch-tool",
+                "name": "fetch_customer_data",
+                "arguments": "private fetch arguments",
+                "output": "private fetch output",
+                "error": {"message": "private tool error detail"},
+            },
             {
                 "id": "msg_01J8Z2N5M9K8",
                 "type": "message",
@@ -90,6 +109,12 @@ async def test_responses_request_uses_logical_session_metadata_and_maps_final_te
     assert reply.response_id == body["id"]
     assert reply.conversation_id is None
     assert reply.text == "First line.\nSecond line."
+    assert reply.tool_calls == (
+        OgxToolCall("prediction-tools", "predict_churn", "completed"),
+        OgxToolCall("data-fetch-tool", "fetch_customer_data", "failed"),
+    )
+    assert reply.tool_call_count == 2
+    assert "private" not in repr(reply.tool_calls)
     assert len(requests) == 1
     request = requests[0]
     assert request.method == "POST"
@@ -97,7 +122,11 @@ async def test_responses_request_uses_logical_session_metadata_and_maps_final_te
     assert json.loads(request.content) == {
         "model": "llama-3.1-8b-instruct",
         "input": "Which customers need attention?",
-        "instructions": OGX_CHAT_INSTRUCTIONS,
+        "instructions": (
+            f"{OGX_CHAT_INSTRUCTIONS}\n\nCurrent selected scoring run ID: none. "
+            "Do not infer a run from conversation history or choose the latest run; ask the "
+            "analyst to select a run before answering a run-specific question."
+        ),
         "metadata": {"telco_session_id": str(session_id)},
         "store": True,
         "stream": False,
@@ -255,6 +284,37 @@ async def test_followup_request_passes_previous_response_id_without_conversation
     assert payload["store"] is True
     assert "conversation" not in payload
     assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_selected_run_is_added_to_server_instructions_without_changing_tool_choice() -> None:
+    session_id = uuid4()
+    selected_run_id = uuid4()
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json=_response_body(session_id))
+
+    raw_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    client = OgxResponsesClient(_settings(), HttpClient(client=raw_client))
+    try:
+        await client.create_response(
+            session_id,
+            "Compare signals for the selected run.",
+            selected_run_id=selected_run_id,
+        )
+    finally:
+        await raw_client.aclose()
+
+    payload = json.loads(requests[0].content)
+    assert payload["input"] == "Compare signals for the selected run."
+    assert (
+        f"Current selected scoring run ID for this message: {selected_run_id}"
+        in payload["instructions"]
+    )
+    assert "overrides any earlier run selection" in payload["instructions"]
+    assert payload["tool_choice"] == "auto"
 
 
 @pytest.mark.parametrize(

@@ -45,7 +45,8 @@ paths:
       summary: List scoring runs
       description: Returns recent explicitly requested runs; it never starts a run.
       x-side-effects: None.
-      x-error-codes: [VALIDATION_ERROR, AUTHENTICATION_OR_AUTHORIZATION, UPSTREAM_UNAVAILABLE, INTERNAL_ERROR]
+      x-error-codes:
+        [VALIDATION_ERROR, AUTHENTICATION_OR_AUTHORIZATION, UPSTREAM_UNAVAILABLE, INTERNAL_ERROR]
       x-timeouts-and-retries: 10 second deadline; retry 503 at most twice with exponential backoff from 1 to 8 seconds.
       x-ordering: created_at descending, then run_id ascending; cursor pagination is stable for immutable sort keys.
       x-versioning: /api/v1; breaking response changes require /api/v2.
@@ -80,7 +81,14 @@ paths:
       x-side-effects: >-
         Creates one durable scoring_runs row. A repeated Idempotency-Key returns that
         same row. A different key is rejected while a run is queued or running.
-      x-error-codes: [VALIDATION_ERROR, AUTHENTICATION_OR_AUTHORIZATION, RUN_ALREADY_ACTIVE, UPSTREAM_UNAVAILABLE, INTERNAL_ERROR]
+      x-error-codes:
+        [
+          VALIDATION_ERROR,
+          AUTHENTICATION_OR_AUTHORIZATION,
+          RUN_ALREADY_ACTIVE,
+          UPSTREAM_UNAVAILABLE,
+          INTERNAL_ERROR,
+        ]
       x-timeouts-and-retries: >-
         Return 202 within 5 seconds after durable acceptance. Retry 503 at most twice
         with exponential backoff from 1 to 8 seconds, honoring Retry-After; a retry
@@ -144,7 +152,14 @@ paths:
       operationId: getScoringRun
       summary: Get scoring-run status and progress
       x-side-effects: None.
-      x-error-codes: [VALIDATION_ERROR, AUTHENTICATION_OR_AUTHORIZATION, NOT_FOUND, UPSTREAM_UNAVAILABLE, INTERNAL_ERROR]
+      x-error-codes:
+        [
+          VALIDATION_ERROR,
+          AUTHENTICATION_OR_AUTHORIZATION,
+          NOT_FOUND,
+          UPSTREAM_UNAVAILABLE,
+          INTERNAL_ERROR,
+        ]
       x-timeouts-and-retries: 10 second deadline; retry 503 at most twice with exponential backoff from 1 to 8 seconds.
       x-ordering: Progress is monotonic within a run; each response is a point-in-time snapshot.
       x-versioning: /api/v1; breaking response changes require /api/v2.
@@ -176,7 +191,15 @@ paths:
       summary: List persisted prediction results
       description: Results become pageable after the run is completed.
       x-side-effects: None.
-      x-error-codes: [VALIDATION_ERROR, AUTHENTICATION_OR_AUTHORIZATION, NOT_FOUND, RUN_NOT_COMPLETE, UPSTREAM_UNAVAILABLE, INTERNAL_ERROR]
+      x-error-codes:
+        [
+          VALIDATION_ERROR,
+          AUTHENTICATION_OR_AUTHORIZATION,
+          NOT_FOUND,
+          RUN_NOT_COMPLETE,
+          UPSTREAM_UNAVAILABLE,
+          INTERNAL_ERROR,
+        ]
       x-timeouts-and-retries: 10 second deadline; retry 503 at most twice with exponential backoff from 1 to 8 seconds.
       x-ordering: model_type ascending, then subject_id ascending; cursor is opaque and stable for a completed run.
       x-versioning: /api/v1; breaking response changes require /api/v2.
@@ -232,7 +255,14 @@ paths:
         a partial snapshot; class IDs are shown without semantic churn labels until
         the deployed artifact class map is verified.
       x-side-effects: None.
-      x-error-codes: [VALIDATION_ERROR, AUTHENTICATION_OR_AUTHORIZATION, NOT_FOUND, UPSTREAM_UNAVAILABLE, INTERNAL_ERROR]
+      x-error-codes:
+        [
+          VALIDATION_ERROR,
+          AUTHENTICATION_OR_AUTHORIZATION,
+          NOT_FOUND,
+          UPSTREAM_UNAVAILABLE,
+          INTERNAL_ERROR,
+        ]
       x-timeouts-and-retries: 10 second deadline; retry 503 at most twice with exponential backoff from 1 to 8 seconds.
       x-ordering: No ordering guarantee applies to aggregate fields.
       x-versioning: /api/v1; breaking response changes require /api/v2.
@@ -272,12 +302,21 @@ paths:
       description: >-
         The first message materializes the specified session in OGX PostgreSQL state;
         later messages continue only that same session. The backend passes the
-        session_id to OGX and does not choose a session on the caller's behalf.
+        session_id and current selected scoring run to OGX, and does not choose a
+        session or run on the caller's behalf.
       x-side-effects: >-
         Writes conversation state for the path session_id. Reusing request_id with
-        identical content returns the original response; reusing it with different
-        content returns IDEMPOTENCY_CONFLICT.
-      x-error-codes: [VALIDATION_ERROR, AUTHENTICATION_OR_AUTHORIZATION, IDEMPOTENCY_CONFLICT, UPSTREAM_UNAVAILABLE, INTERNAL_ERROR]
+        identical message and selected-run context returns the original response;
+        reusing it with different message content or selected-run context returns
+        IDEMPOTENCY_CONFLICT.
+      x-error-codes:
+        [
+          VALIDATION_ERROR,
+          AUTHENTICATION_OR_AUTHORIZATION,
+          IDEMPOTENCY_CONFLICT,
+          UPSTREAM_UNAVAILABLE,
+          INTERNAL_ERROR,
+        ]
       x-timeouts-and-retries: >-
         Hard deadline is 120 seconds; there is no latency SLA. A client may retry
         UPSTREAM_UNAVAILABLE at most twice with exponential backoff from 1 to 8 seconds
@@ -301,6 +340,7 @@ paths:
               $ref: '#/components/schemas/ChatMessageRequest'
             example:
               request_id: f28fb20a-03b3-4d71-8a5a-6a29ab5cf93c
+              selected_run_id: e1462aa5-5f14-4e6d-80cc-aa145b5d44bf
               message: Which customers have high churn class scores in the latest run?
       responses:
         '200':
@@ -322,7 +362,7 @@ paths:
         '403':
           $ref: '#/components/responses/AuthorizationError'
         '409':
-          description: The request ID was previously used with different content.
+          description: The request ID was previously used with different message content or selected-run context.
           content:
             application/json:
               schema:
@@ -332,7 +372,7 @@ paths:
                   value:
                     error:
                       code: IDEMPOTENCY_CONFLICT
-                      message: request_id is already used for a different message.
+                      message: request_id is already used for different message content or selected-run context.
                       request_id: req_01J8Z2N5M9K9
                       retryable: false
                       details: []
@@ -629,7 +669,18 @@ components:
     PredictionResult:
       type: object
       additionalProperties: false
-      required: [prediction_id, run_id, model_type, subject_id, class_id, is_fraud, score, model_version, created_at]
+      required:
+        [
+          prediction_id,
+          run_id,
+          model_type,
+          subject_id,
+          class_id,
+          is_fraud,
+          score,
+          model_version,
+          created_at,
+        ]
       properties:
         prediction_id:
           type: string
@@ -805,6 +856,11 @@ components:
           format: uuid
           description: Idempotency identifier scoped to session_id.
           example: f28fb20a-03b3-4d71-8a5a-6a29ab5cf93c
+        selected_run_id:
+          type: [string, 'null']
+          format: uuid
+          description: Current scoring run selected in the dashboard; null when no run is selected.
+          example: e1462aa5-5f14-4e6d-80cc-aa145b5d44bf
         message:
           type: string
           minLength: 1

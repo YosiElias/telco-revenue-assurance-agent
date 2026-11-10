@@ -594,7 +594,7 @@ export function Dashboard(): ReactElement {
 
           <section className="ra-workspace-grid" aria-label="Analyst workspace">
             <RunSummary run={selectedRun} />
-            <ChatPanel />
+            <ChatPanel selectedRunId={selectedRunId} />
           </section>
           <p className="ra-footer-note">
             Metrics reflect persisted predictions for the selected run. Artifact class IDs are shown
