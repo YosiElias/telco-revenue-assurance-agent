@@ -1,0 +1,38 @@
+[project]
+name = "telco-revenue-assurance"
+version = "0.1.0"
+description = "Telco revenue assurance AI workflow"
+requires-python = ">=3.12"
+dependencies = ["telco-data-store"]
+
+[dependency-groups]
+dev = [
+  "aiosqlite>=0.20",
+  "pytest>=8.3",
+  "pytest-asyncio>=0.24",
+  "pytest-cov>=5.0",
+  "pyyaml>=6.0",
+  "ruff>=0.8",
+]
+
+[tool.uv.workspace]
+members = ["packages/data-store"]
+
+[tool.uv.sources]
+telco-data-store = { workspace = true }
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["packages/data-store/tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["telco_data_store"]
+

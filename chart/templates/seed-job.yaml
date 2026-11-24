@@ -1,0 +1,100 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "telco-revenue-assurance.fullname" . }}-seed
+  labels:
+    app.kubernetes.io/name: telco-revenue-assurance
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 3600
+  activeDeadlineSeconds: 7200
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: telco-revenue-assurance
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      restartPolicy: Never
+      initContainers:
+        - name: migrate
+          image: {{ .Values.seed.image }}
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              export TELCO_DATABASE_URL="postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DBNAME}"
+              exec telco-migrate
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: telco-pgvector
+                  key: user
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: telco-pgvector
+                  key: password
+            - name: POSTGRES_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: telco-pgvector
+                  key: host
+            - name: POSTGRES_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: telco-pgvector
+                  key: port
+            - name: POSTGRES_DBNAME
+              valueFrom:
+                secretKeyRef:
+                  name: telco-pgvector
+                  key: dbname
+          resources:
+            {{- toYaml .Values.seed.resources | nindent 12 }}
+      containers:
+        - name: seed
+          image: {{ .Values.seed.image }}
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              export TELCO_DATABASE_URL="postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DBNAME}"
+              exec telco-seed \
+                --profile {{ .Values.seed.profile }} \
+                --schema-wait-timeout-seconds {{ .Values.seed.schemaWaitTimeoutSeconds }} \
+                --batch-size {{ .Values.seed.batchSize }} \
+                --random-seed {{ .Values.seed.randomSeed }} \
+                --qoe-churn-coupling {{ .Values.seed.qoeChurnCoupling }}
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: telco-pgvector
+                  key: user
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: telco-pgvector
+                  key: password
+            - name: POSTGRES_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: telco-pgvector
+                  key: host
+            - name: POSTGRES_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: telco-pgvector
+                  key: port
+            - name: POSTGRES_DBNAME
+              valueFrom:
+                secretKeyRef:
+                  name: telco-pgvector
+                  key: dbname
+          resources:
+            {{- toYaml .Values.seed.resources | nindent 12 }}

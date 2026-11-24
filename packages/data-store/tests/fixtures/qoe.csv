@@ -1,0 +1,9 @@
+latitude,longitude,qoe_score,season,weather
+1.2,1.4,1.0,winter,clear
+1.8,1.1,1.5,winter,rain
+1.4,1.7,2.0,spring,clear
+1.1,1.2,1.5,summer,rain
+11.2,11.4,8.0,summer,clear
+11.8,11.1,9.0,summer,clear
+11.4,11.7,8.5,winter,rain
+11.1,11.2,9.5,spring,clear

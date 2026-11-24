@@ -1,0 +1,22 @@
+[project]
+name = "telco-data-store"
+version = "0.1.0"
+description = "Deterministic synthetic telco data store"
+requires-python = ">=3.12"
+dependencies = [
+  "alembic>=1.14",
+  "asyncpg>=0.30",
+  "huggingface-hub>=0.26",
+  "pydantic>=2.10",
+  "sqlalchemy[asyncio]>=2.0",
+]
+
+[project.scripts]
+telco-fetch = "telco_data_store.cli:fetch"
+telco-migrate = "telco_data_store.cli:migrate"
+telco-seed = "telco_data_store.cli:seed"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+

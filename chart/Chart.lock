@@ -1,0 +1,6 @@
+dependencies:
+- name: pgvector
+  repository: https://rh-ai-quickstart.github.io/ai-architecture-charts/
+  version: 0.5.9
+digest: sha256:24546de83eb419c94db2f55c4af36f0fd5dc408f7f83699b1f7ed5eb26e95fe1
+generated: "2026-11-25T01:16:19.665137411+02:00"
