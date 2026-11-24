@@ -59,6 +59,20 @@
 >
 > Keep it non-technical - save technical details for later sections.
 
+## AI workflow isolation
+
+Use `scripts/create-isolated-workflow-repo.sh` when testing agents that must not
+inspect other branches or remotes.
+
+```bash
+scripts/create-isolated-workflow-repo.sh /tmp/telco-workflow --mode git
+scripts/create-isolated-workflow-repo.sh /tmp/telco-workflow-tree --mode no-git
+```
+
+The `git` mode creates a shallow clone with one local branch and no remotes.
+The `no-git` mode exports only the tracked files and is the strongest option
+when agents do not need to commit.
+
 ## Detailed description
 
 > **CONTRIBUTOR TODO: add detailed description**
