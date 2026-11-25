@@ -57,9 +57,40 @@ churn:
       cpu: "1"
       memory: 1Gi
 
+fraud:
+  enabled: true
+  model:
+    id: telco-fraud-sklearn
+    version: "1"
+    format: sklearn
+    runtime: kserve-mlserver
+    protocolVersion: v2
+  storage:
+    uri: s3://telco-models/fraud/sklearn-model.joblib
+    existingSecret: telco-fraud-model-storage
+  serviceAccount:
+    name: telco-fraud-model
+  networkPolicy:
+    enabled: true
+    dnsNamespace: openshift-dns
+    storageCIDRs:
+      - 10.0.0.0/8
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
 prediction:
   churn:
     batchSize: 512
     cacheMaxEntries: 1024
+    cacheTtlSeconds: 300
+    timeoutSeconds: 10
+  fraud:
+    batchSize: 1024
+    cacheMaxEntries: 4096
     cacheTtlSeconds: 300
     timeoutSeconds: 10

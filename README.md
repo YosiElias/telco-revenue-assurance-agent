@@ -79,6 +79,8 @@ The public Python interface is `CustomerDataFetcher.fetch_customer_data(customer
 
 The public prediction interface is `ChurnPredictor.predict_churn(customer_ids)`. It fetches each customer's latest billing cycle, converts the typed fields to the configured KServe V2 contract, maps numeric output to `Will Churn` or `Will Not Churn`, and caches only successful results. The cache key includes the customer, latest-cycle identity, feature values, model identity, and output mapping. See [docs/churn-model.md](docs/churn-model.md) for the full contract and deployment settings.
 
+The public fraud interface is `FraudPredictor.predict_fraud(customer_ids)`. It fetches every transaction belonging to those customers, preserves each transaction/customer association, converts the RAFM fields to the configured KServe V2 contract, maps numeric output to `Fraud` or `Non-Fraud`, and caches only successful transaction-level results. See [docs/fraud-model.md](docs/fraud-model.md) for the full contract and deployment settings.
+
 ## Deploy
 
 Build the seed image:
@@ -95,12 +97,14 @@ helm install telco chart --namespace telco-agent --create-namespace
 ```
 
 The chart pins `ai-architecture-charts/pgvector` version `0.5.9`, names the database Service and Secret `telco-pgvector`, and creates a post-install/post-upgrade Job. The Job migrates the schema first, then invokes the same `telco-seed` entry point used locally and waits for schema readiness before writing.
+The chart also independently deploys the churn and RAFM KServe InferenceServices. Each model has its own service account, storage-secret reference, network policy, endpoint, and prediction-tool settings.
 
 ## Repository structure
 
 - `packages/data-store`: schema, source adapters, generator, seeder, fetcher, and tests
 - `packages/data-store/migrations`: Alembic schema migration
 - `chart`: Helm chart and pgvector dependency
+- `docs`: model prediction contracts
 - `containers/seed`: buildable seed image
 - `.qs-factory`: approved architecture and pipeline specifications
 

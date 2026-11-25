@@ -1,0 +1,31 @@
+{{- if and .Values.fraud.enabled .Values.fraud.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "telco-revenue-assurance.fraudName" . }}
+  labels:
+    app.kubernetes.io/name: telco-revenue-assurance
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: fraud-model
+spec:
+  podSelector:
+    matchLabels:
+      serving.kserve.io/inferenceservice: {{ include "telco-revenue-assurance.fraudName" . }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.fraud.networkPolicy.dnsNamespace }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        {{- range .Values.fraud.networkPolicy.storageCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+{{- end }}

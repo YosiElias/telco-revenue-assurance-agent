@@ -68,7 +68,7 @@ class KServeV2Client:
                 raise
             except Exception as error:
                 raise InferenceError(
-                    f"churn inference request failed: {error}", retryable=True
+                    f"inference request failed: {error}", retryable=True
                 ) from error
         return await asyncio.to_thread(self._post_sync, payload)
 
@@ -88,40 +88,40 @@ class KServeV2Client:
         except HTTPError as error:
             retryable = error.code >= 500
             raise InferenceError(
-                f"churn inference returned HTTP {error.code}", retryable=retryable
+                f"inference returned HTTP {error.code}", retryable=retryable
             ) from error
         except (URLError, TimeoutError) as error:
             raise InferenceError(
-                f"churn inference request failed: {error}", retryable=True
+                f"inference request failed: {error}", retryable=True
             ) from error
 
         try:
             decoded = json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             raise InferenceError(
-                "churn inference returned malformed JSON", retryable=False
+                "inference returned malformed JSON", retryable=False
             ) from error
         if not isinstance(decoded, dict):
             raise InferenceError(
-                "churn inference response must be an object", retryable=False
+                "inference response must be an object", retryable=False
             )
         return decoded
 
     def _select_output(self, response: dict[str, JsonValue]) -> dict[str, JsonValue]:
         if response.get("model_name") not in (None, self.model_name):
             raise InferenceError(
-                f"churn inference returned model {response.get('model_name')!r}", retryable=False
+                f"inference returned model {response.get('model_name')!r}", retryable=False
             )
 
         outputs = response.get("outputs")
         if not isinstance(outputs, list) or not outputs:
-            raise InferenceError("churn inference response has no outputs", retryable=False)
+            raise InferenceError("inference response has no outputs", retryable=False)
         for output in outputs:
             if not isinstance(output, dict) or output.get("name") != self.output_name:
                 continue
             return output
         raise InferenceError(
-            f"churn inference response is missing output {self.output_name!r}", retryable=False
+            f"inference response is missing output {self.output_name!r}", retryable=False
         )
 
     def _parse_output(
@@ -132,7 +132,7 @@ class KServeV2Client:
     ) -> list[list[float]]:
         if output.get("datatype") != expected_datatype:
             raise InferenceError(
-                f"churn inference datatype mismatch: expected {expected_datatype!r}, "
+                f"inference datatype mismatch: expected {expected_datatype!r}, "
                 f"received {output.get('datatype')!r}",
                 retryable=False,
             )
@@ -140,24 +140,24 @@ class KServeV2Client:
         shape = output.get("shape")
         data = output.get("data")
         if not isinstance(shape, list) or not isinstance(data, list):
-            raise InferenceError("churn inference output shape or data is invalid", retryable=False)
+            raise InferenceError("inference output shape or data is invalid", retryable=False)
         if len(shape) not in (1, 2) or shape[0] != row_count:
             raise InferenceError(
-                f"churn inference output shape {shape!r} does not match {row_count} rows",
+                f"inference output shape {shape!r} does not match {row_count} rows",
                 retryable=False,
             )
 
         output_width = int(shape[1]) if len(shape) == 2 else 1
         if output_width not in (1, 2) or len(data) != row_count * output_width:
             raise InferenceError(
-                "churn inference output data does not match its shape", retryable=False
+                "inference output data does not match its shape", retryable=False
             )
 
         try:
             values = [float(value) for value in data]
         except (TypeError, ValueError) as error:
             raise InferenceError(
-                "churn inference output is not numeric", retryable=False
+                "inference output is not numeric", retryable=False
             ) from error
         if len(shape) == 1:
             return [[value] for value in values]

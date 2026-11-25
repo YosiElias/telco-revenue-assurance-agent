@@ -1,4 +1,4 @@
-{{- if .Values.churn.enabled }}
+{{- if or .Values.churn.enabled .Values.fraud.enabled }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -8,6 +8,7 @@ metadata:
     app.kubernetes.io/instance: {{ .Release.Name }}
     app.kubernetes.io/component: prediction-tools
 data:
+{{- if .Values.churn.enabled }}
   TELCO_CHURN_MODEL_ID: {{ .Values.churn.model.id | quote }}
   TELCO_CHURN_MODEL_VERSION: {{ .Values.churn.model.version | quote }}
   TELCO_CHURN_ENDPOINT: {{ printf "http://%s-predictor.%s.svc.cluster.local/v2/models/%s/infer" (include "telco-revenue-assurance.churnName" .) .Release.Namespace (include "telco-revenue-assurance.churnName" .) | quote }}
@@ -15,4 +16,14 @@ data:
   TELCO_CHURN_CACHE_MAX_ENTRIES: {{ .Values.prediction.churn.cacheMaxEntries | quote }}
   TELCO_CHURN_CACHE_TTL_SECONDS: {{ .Values.prediction.churn.cacheTtlSeconds | quote }}
   TELCO_CHURN_TIMEOUT_SECONDS: {{ .Values.prediction.churn.timeoutSeconds | quote }}
+{{- end }}
+{{- if .Values.fraud.enabled }}
+  TELCO_FRAUD_MODEL_ID: {{ .Values.fraud.model.id | quote }}
+  TELCO_FRAUD_MODEL_VERSION: {{ .Values.fraud.model.version | quote }}
+  TELCO_FRAUD_ENDPOINT: {{ printf "http://%s-predictor.%s.svc.cluster.local/v2/models/%s/infer" (include "telco-revenue-assurance.fraudName" .) .Release.Namespace (include "telco-revenue-assurance.fraudName" .) | quote }}
+  TELCO_FRAUD_BATCH_SIZE: {{ .Values.prediction.fraud.batchSize | quote }}
+  TELCO_FRAUD_CACHE_MAX_ENTRIES: {{ .Values.prediction.fraud.cacheMaxEntries | quote }}
+  TELCO_FRAUD_CACHE_TTL_SECONDS: {{ .Values.prediction.fraud.cacheTtlSeconds | quote }}
+  TELCO_FRAUD_TIMEOUT_SECONDS: {{ .Values.prediction.fraud.timeoutSeconds | quote }}
+{{- end }}
 {{- end }}

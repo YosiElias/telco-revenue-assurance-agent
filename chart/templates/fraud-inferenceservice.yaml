@@ -1,0 +1,23 @@
+{{- if .Values.fraud.enabled }}
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: {{ include "telco-revenue-assurance.fraudName" . }}
+  labels:
+    app.kubernetes.io/name: telco-revenue-assurance
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: fraud-model
+  annotations:
+    serving.kserve.io/storage-spec-secret: {{ .Values.fraud.storage.existingSecret }}
+spec:
+  predictor:
+    serviceAccountName: {{ .Values.fraud.serviceAccount.name }}
+    model:
+      modelFormat:
+        name: {{ .Values.fraud.model.format }}
+      runtime: {{ .Values.fraud.model.runtime }}
+      storageUri: {{ .Values.fraud.storage.uri }}
+      protocolVersion: {{ .Values.fraud.model.protocolVersion }}
+      resources:
+        {{- toYaml .Values.fraud.resources | nindent 8 }}
+{{- end }}
