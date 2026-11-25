@@ -6,15 +6,15 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from telco_prediction.cache import PredictionCache
-from telco_prediction.churn import ChurnPrediction, ChurnPredictor
-from telco_prediction.fraud import FraudPrediction, FraudPredictor
-from telco_prediction.qoe import QoePrediction, QoePredictor
 
 from telco_data_store.fetch import create_customer_data_fetcher
 from telco_data_store.models import Base
 from telco_data_store.seed import SeedRunner
 from telco_data_store.settings import fixture_seed_settings
+from telco_prediction.cache import PredictionCache
+from telco_prediction.churn import ChurnPrediction, ChurnPredictor
+from telco_prediction.fraud import FraudPrediction, FraudPredictor
+from telco_prediction.qoe import QoePrediction, QoePredictor
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL")

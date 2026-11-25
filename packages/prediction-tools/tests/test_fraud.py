@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import pytest
+
+from telco_data_store.fetch import CustomerDataResult
 from telco_prediction.cache import PredictionCache
 from telco_prediction.errors import FraudPredictionError, InferenceError
 from telco_prediction.fraud import FraudModelConfig, FraudPrediction, FraudPredictor
-
-from telco_data_store.fetch import CustomerDataResult
 
 
 class RecordingFraudClient:

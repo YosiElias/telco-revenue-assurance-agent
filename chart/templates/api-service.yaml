@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "telco-revenue-assurance.apiName" . }}
+  labels:
+    app.kubernetes.io/name: telco-revenue-assurance
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: api
+spec:
+  selector:
+    app.kubernetes.io/name: telco-revenue-assurance
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

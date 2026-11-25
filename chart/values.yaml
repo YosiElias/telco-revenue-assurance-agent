@@ -31,6 +31,52 @@ seed:
       cpu: "1"
       memory: 1Gi
 
+api:
+  image: quay.io/example/telco-api:latest
+  imagePullPolicy: IfNotPresent
+  replicas: 1
+  networkPolicy:
+    enabled: true
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+ui:
+  image: quay.io/example/telco-ui:latest
+  imagePullPolicy: IfNotPresent
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+auth:
+  oauthProxy:
+    image: quay.io/openshift/origin-oauth-proxy:latest
+    imagePullPolicy: IfNotPresent
+    createSecret: true
+    cookieSecret: replace-before-production
+    existingSecret: ""
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  serviceAccount:
+    create: true
+    name: ""
+  tokenReview:
+    create: true
+
 churn:
   enabled: true
   model:

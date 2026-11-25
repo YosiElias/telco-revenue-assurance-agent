@@ -21,7 +21,8 @@ def run_helm(*arguments: str) -> str:
 
 
 def test_chart_renders_pinned_pgvector_and_schema_aware_seed_job() -> None:
-    run_helm("dependency", "build", str(CHART_DIR))
+    if not any(CHART_DIR.glob("charts/*.tgz")):
+        run_helm("dependency", "build", str(CHART_DIR))
     rendered = run_helm("template", "telco", str(CHART_DIR), "--namespace", "telco-agent")
     documents = [document for document in yaml.safe_load_all(rendered) if document]
     by_kind_name = {
@@ -62,6 +63,74 @@ def test_chart_renders_pinned_pgvector_and_schema_aware_seed_job() -> None:
 
 def test_chart_lints() -> None:
     run_helm("lint", str(CHART_DIR))
+
+
+def test_chart_renders_authenticated_app_topology() -> None:
+    rendered = run_helm("template", "telco", str(CHART_DIR), "--namespace", "telco-agent")
+    documents = [document for document in yaml.safe_load_all(rendered) if document]
+    by_kind_name = {
+        (document["kind"], document["metadata"]["name"]): document for document in documents
+    }
+
+    route = by_kind_name[("Route", "telco-telco-ui")]
+    frontend_service = by_kind_name[("Service", "telco-telco-ui")]
+    backend_service = by_kind_name[("Service", "telco-telco-api")]
+    frontend = by_kind_name[("Deployment", "telco-telco-ui")]
+    backend = by_kind_name[("Deployment", "telco-telco-api")]
+    auth_secret = by_kind_name[("Secret", "telco-telco-auth")]
+    service_account = by_kind_name[("ServiceAccount", "telco-telco-auth")]
+    token_review = by_kind_name[
+        ("ClusterRoleBinding", "telco-telco-auth-tokenreview")
+    ]
+    api_network_policy = by_kind_name[("NetworkPolicy", "telco-telco-api")]
+
+    assert route["spec"]["to"]["name"] == frontend_service["metadata"]["name"]
+    assert route["spec"]["port"]["targetPort"] == "http"
+    assert frontend_service["spec"]["ports"][0]["targetPort"] == "oauth-proxy"
+    assert backend_service["spec"]["ports"][0]["port"] == 8000
+
+    frontend_container = frontend["spec"]["template"]["spec"]["containers"][0]
+    assert frontend_container["image"] == "quay.io/example/telco-ui:latest"
+    assert frontend_container["ports"][0]["containerPort"] == 8080
+    assert frontend_container["env"][0]["value"] == "telco-telco-api:8000"
+
+    assert frontend["spec"]["template"]["spec"]["serviceAccountName"] == (
+        service_account["metadata"]["name"]
+    )
+    assert token_review["roleRef"]["name"] == "system:auth-delegator"
+    assert token_review["subjects"][0]["namespace"] == "telco-agent"
+    assert api_network_policy["spec"]["ingress"][0]["from"][0]["podSelector"][
+        "matchLabels"
+    ]["app.kubernetes.io/component"] == "frontend"
+
+    oauth_proxy = frontend["spec"]["template"]["spec"]["containers"][1]
+    assert oauth_proxy["name"] == "oauth-proxy"
+    assert oauth_proxy["image"] == "quay.io/openshift/origin-oauth-proxy:latest"
+    assert oauth_proxy["args"] == [
+        "--provider=openshift",
+        "--http-address=0.0.0.0:4180",
+        "--https-address=",
+        "--openshift-service-account=telco-telco-auth",
+        "--upstream=http://127.0.0.1:8080",
+        "--cookie-secret=$(OAUTH_COOKIE_SECRET)",
+        "--cookie-secure=false",
+        "--pass-user-bearer-token=true",
+        "--scope=user:info user:check-access",
+    ]
+    assert oauth_proxy["env"][0]["valueFrom"]["secretKeyRef"] == {
+        "name": auth_secret["metadata"]["name"],
+        "key": "cookie-secret",
+    }
+    assert oauth_proxy["ports"][0]["containerPort"] == 4180
+
+    backend_container = backend["spec"]["template"]["spec"]["containers"][0]
+    assert backend_container["image"] == "quay.io/example/telco-api:latest"
+    assert backend_container["ports"][0]["containerPort"] == 8000
+    env = {item["name"]: item for item in backend_container["env"]}
+    assert env["TELCO_TRUST_OAUTH_PROXY"]["value"] == "true"
+    assert env["TELCO_DATABASE_URL"]["value"].startswith("postgresql+asyncpg://$(POSTGRES_USER)")
+    assert env["POSTGRES_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == "telco-pgvector"
+    assert backend_container["envFrom"][0]["configMapRef"]["name"] == "telco-telco-prediction"
 
 
 def test_chart_renders_scoped_churn_kserve_service() -> None:

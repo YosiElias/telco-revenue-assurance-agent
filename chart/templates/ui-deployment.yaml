@@ -1,0 +1,75 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "telco-revenue-assurance.uiName" . }}
+  labels:
+    app.kubernetes.io/name: telco-revenue-assurance
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: frontend
+spec:
+  replicas: {{ .Values.ui.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: telco-revenue-assurance
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: frontend
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: telco-revenue-assurance
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: frontend
+    spec:
+      serviceAccountName: {{ include "telco-revenue-assurance.authServiceAccountName" . }}
+      containers:
+        - name: frontend
+          image: {{ .Values.ui.image }}
+          imagePullPolicy: {{ .Values.ui.imagePullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: BACKEND_SERVICE
+              value: {{ printf "%s:8000" (include "telco-revenue-assurance.apiName" .) | quote }}
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+          resources:
+            {{- toYaml .Values.ui.resources | nindent 12 }}
+        - name: oauth-proxy
+          image: {{ .Values.auth.oauthProxy.image }}
+          imagePullPolicy: {{ .Values.auth.oauthProxy.imagePullPolicy }}
+          args:
+            - --provider=openshift
+            - --http-address=0.0.0.0:4180
+            - --https-address=
+            - --openshift-service-account={{ include "telco-revenue-assurance.authServiceAccountName" . }}
+            - --upstream=http://127.0.0.1:8080
+            - --cookie-secret=$(OAUTH_COOKIE_SECRET)
+            - --cookie-secure=false
+            - --pass-user-bearer-token=true
+            - --scope=user:info user:check-access
+          env:
+            - name: OAUTH_COOKIE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "telco-revenue-assurance.authSecretName" . }}
+                  key: cookie-secret
+          ports:
+            - name: oauth-proxy
+              containerPort: 4180
+          readinessProbe:
+            httpGet:
+              path: /oauth2/healthz
+              port: oauth-proxy
+          livenessProbe:
+            httpGet:
+              path: /oauth2/healthz
+              port: oauth-proxy
+          resources:
+            {{- toYaml .Values.auth.oauthProxy.resources | nindent 12 }}

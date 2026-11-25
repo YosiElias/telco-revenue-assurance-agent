@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import pytest
+
+from telco_data_store.fetch import CustomerDataResult
 from telco_prediction.cache import PredictionCache
 from telco_prediction.churn import ChurnModelConfig, ChurnPrediction, ChurnPredictor
 from telco_prediction.errors import ChurnPredictionError, InferenceError
-
-from telco_data_store.fetch import CustomerDataResult
 
 
 class RecordingChurnClient:

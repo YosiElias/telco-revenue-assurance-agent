@@ -1,6 +1,6 @@
 UV ?= uv
 
-.PHONY: setup lint test test-integration helm-test image
+.PHONY: setup lint test test-integration helm-test image api-image ui-image build-all-images web-bootstrap web-setup web-build web-test
 
 setup:
 	$(UV) sync --all-groups
@@ -20,3 +20,23 @@ helm-test:
 
 image:
 	podman build -f containers/seed/Containerfile -t telco-seed:local .
+
+api-image:
+	podman build -f containers/api/Containerfile -t telco-api:local .
+
+ui-image:
+	podman build -f containers/ui/Containerfile -t telco-ui:local .
+
+build-all-images: image api-image ui-image
+
+web-bootstrap:
+	@test -x node_modules/.bin/pnpm || npm install --no-save --no-package-lock
+
+web-setup: web-bootstrap
+	node_modules/.bin/pnpm install --frozen-lockfile
+
+web-build:
+	npm run build
+
+web-test:
+	npm run test

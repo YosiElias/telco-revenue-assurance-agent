@@ -35,6 +35,9 @@ flowchart TB
 make setup
 make lint
 make test
+make web-setup
+make web-build
+make web-test
 ```
 
 Fixture integration uses the same `SeedRunner` and `CustomerDataFetcher` entry points as deployment. PostgreSQL integration requires a disposable database URL:
@@ -83,12 +86,16 @@ The public fraud interface is `FraudPredictor.predict_fraud(customer_ids)`. It f
 
 The public QoE interface is `QoePredictor.predict_qoe(customer_ids)`. It fetches each customer's assigned coordinates, season, and weather, preserves customer/location association across batches, converts the Starlink fields to the configured KServe V2 contract, and caches only successful scores. See [docs/qoe-model.md](docs/qoe-model.md) for the full contract and deployment settings.
 
+## Scoring dashboard
+
+The FastAPI service exposes authorized on-demand scoring and persisted PostgreSQL aggregates. The React dashboard loads those metrics with TanStack Query, refreshes them after a completed run, and preserves the last complete result when a later run fails. See [docs/scoring-dashboard.md](docs/scoring-dashboard.md) for the REST contract, aggregate definitions, and deployment boundary.
+
 ## Deploy
 
-Build the seed image:
+Build the application images:
 
 ```bash
-make image
+make build-all-images
 ```
 
 Update `chart/values.yaml` with your registry image and production database password, then install:
@@ -99,11 +106,13 @@ helm install telco chart --namespace telco-agent --create-namespace
 ```
 
 The chart pins `ai-architecture-charts/pgvector` version `0.5.9`, names the database Service and Secret `telco-pgvector`, and creates a post-install/post-upgrade Job. The Job migrates the schema first, then invokes the same `telco-seed` entry point used locally and waits for schema readiness before writing.
-The chart also independently deploys the churn, RAFM, and QoE KServe InferenceServices. Each model has its own service account, storage-secret reference, network policy, endpoint, and prediction-tool settings.
+The chart also deploys the FastAPI and React applications, their Services, and an edge-terminated OpenShift Route protected by an OpenShift OAuth Proxy sidecar. The proxy uses a Secret-backed cookie secret and a TokenReview-enabled service account; Nginx forwards the authenticated identity to FastAPI, and a NetworkPolicy restricts API ingress to that frontend. Database credentials come from Secrets, and the browser receives no application bearer token. The chart independently deploys the churn, RAFM, and QoE KServe InferenceServices. Each model has its own service account, storage-secret reference, network policy, endpoint, and prediction-tool settings.
 
 ## Repository structure
 
 - `packages/data-store`: schema, source adapters, generator, seeder, fetcher, and tests
+- `packages/api`: FastAPI scoring, metrics, authentication, and tests
+- `packages/ui`: React dashboard, TanStack Query integration, and tests
 - `packages/data-store/migrations`: Alembic schema migration
 - `chart`: Helm chart and pgvector dependency
 - `docs`: model prediction contracts

@@ -1,0 +1,18 @@
+{{- if .Values.auth.tokenReview.create }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "telco-revenue-assurance.authName" . }}-tokenreview
+  labels:
+    app.kubernetes.io/name: telco-revenue-assurance
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: authentication
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "telco-revenue-assurance.authServiceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

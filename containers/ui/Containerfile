@@ -1,0 +1,18 @@
+FROM node:22-alpine AS builder
+
+WORKDIR /app
+RUN corepack enable
+
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml turbo.json ./
+COPY packages/ui/package.json ./packages/ui/package.json
+RUN pnpm install --frozen-lockfile --filter telco-ui
+
+COPY packages/ui ./packages/ui
+RUN pnpm --filter telco-ui build
+
+FROM nginx:1.27-alpine
+
+COPY containers/ui/nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY --from=builder /app/packages/ui/dist /usr/share/nginx/html
+
+EXPOSE 8080

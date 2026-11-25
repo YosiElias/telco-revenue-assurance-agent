@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+
 from telco_prediction.errors import InferenceError
 from telco_prediction.kserve import KServeV2Client
 

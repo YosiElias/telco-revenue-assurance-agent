@@ -3,8 +3,14 @@
 .pytest_cache
 .ruff_cache
 .venv
+.turbo
+coverage
+node_modules
+*.tsbuildinfo
 chart
 docs
+packages/ui/node_modules
+packages/ui/dist
 **/__pycache__
 **/.pytest_cache
 **/.ruff_cache

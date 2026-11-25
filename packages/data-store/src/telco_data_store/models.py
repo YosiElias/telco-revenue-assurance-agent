@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+from uuid import UUID, uuid4
 
 from sqlalchemy import (
     JSON,
@@ -14,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    Uuid,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -104,3 +106,66 @@ class SeedRun(Base):
     qoe_location_count: Mapped[int] = mapped_column(Integer, nullable=False)
     transaction_count: Mapped[int] = mapped_column(Integer, nullable=False)
     completed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ScoringRun(Base):
+    __tablename__ = "scoring_runs"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    customer_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    transaction_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    churn_prediction_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    fraud_prediction_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    qoe_prediction_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    fraud_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error_message: Mapped[str | None] = mapped_column(Text)
+
+
+class ChurnResult(Base):
+    __tablename__ = "churn_results"
+    __table_args__ = (UniqueConstraint("run_id", "customer_id"),)
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    run_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("scoring_runs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    customer_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("customers.customer_id", ondelete="CASCADE"), nullable=False
+    )
+    churn_label: Mapped[str] = mapped_column(String(32), nullable=False)
+    probability: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class FraudResult(Base):
+    __tablename__ = "fraud_results"
+    __table_args__ = (UniqueConstraint("run_id", "transaction_id"),)
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    run_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("scoring_runs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    transaction_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    customer_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("customers.customer_id", ondelete="CASCADE"), nullable=False
+    )
+    fraud_label: Mapped[str] = mapped_column(String(32), nullable=False)
+    probability: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class QoeResult(Base):
+    __tablename__ = "qoe_results"
+    __table_args__ = (UniqueConstraint("run_id", "customer_id"),)
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    run_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("scoring_runs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    customer_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("customers.customer_id", ondelete="CASCADE"), nullable=False
+    )
+    latitude: Mapped[float] = mapped_column(Float, nullable=False)
+    longitude: Mapped[float] = mapped_column(Float, nullable=False)
+    qoe_score: Mapped[float] = mapped_column(Float, nullable=False)
