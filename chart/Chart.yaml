@@ -7,6 +7,10 @@ appVersion: "1.0.0"
 maintainers:
   - name: Telco Revenue Assurance Team
 dependencies:
+  - name: aws-compatible-storage
+    version: 0.2.0
+    repository: https://rh-ai-quickstart.github.io/ai-architecture-charts/
+    condition: aws-compatible-storage.enabled
   - name: llm-service
     version: 0.5.13
     repository: https://rh-ai-quickstart.github.io/ai-architecture-charts/

@@ -41,3 +41,7 @@
 {{- define "telco-revenue-assurance.qoeName" -}}
 {{ printf "%s-qoe" (include "telco-revenue-assurance.fullname" .) }}
 {{- end }}
+
+{{- define "telco-revenue-assurance.modelStorageSecretName" -}}
+{{ .Values.modelStorage.secretName }}
+{{- end }}

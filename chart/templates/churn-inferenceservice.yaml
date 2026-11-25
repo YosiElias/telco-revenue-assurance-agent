@@ -8,7 +8,7 @@ metadata:
     app.kubernetes.io/instance: {{ .Release.Name }}
     app.kubernetes.io/component: churn-model
   annotations:
-    serving.kserve.io/storage-spec-secret: {{ .Values.churn.storage.existingSecret }}
+    serving.kserve.io/storage-spec-secret: {{ include "telco-revenue-assurance.modelStorageSecretName" . }}
 spec:
   predictor:
     serviceAccountName: {{ .Values.churn.serviceAccount.name }}

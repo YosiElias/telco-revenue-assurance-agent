@@ -31,6 +31,69 @@ seed:
       cpu: "1"
       memory: 1Gi
 
+modelStorage:
+  bucket: telco-models
+  serviceName: telco-model-storage
+  servicePort: 7480
+  endpoint: http://telco-model-storage:7480
+  secretName: telco-model-storage
+  credentialsSecretName: telco-model-storage-credentials
+  secretReconciler:
+    image: quay.io/openshift/origin-cli:4.15.0
+    imagePullPolicy: IfNotPresent
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
+  bootstrap:
+    image: public.ecr.aws/aws-cli/aws-cli:2.27.49
+    imagePullPolicy: IfNotPresent
+    timeoutSeconds: 1800
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    artifacts:
+      churn:
+        source: ""
+        key: churn/lightgbm-model.txt
+        version: "1"
+        sha256: ""
+      fraud:
+        source: ""
+        key: fraud/sklearn-model.joblib
+        version: "1"
+        sha256: ""
+      qoe:
+        source: ""
+        key: qoe/starlink-model.joblib
+        version: "1"
+        sha256: ""
+
+aws-compatible-storage:
+  enabled: false
+  fullnameOverride: telco-model-storage
+  nameOverride: aws-compatible-storage
+  auth:
+    enabled: false
+  s3:
+    endpoint: http://telco-model-storage:7480
+    region: us-east-1
+    existingSecret: telco-model-storage-credentials
+  route:
+    enabled: false
+    s3Api:
+      enabled: false
+  ingress:
+    s3Api:
+      enabled: false
+
 api:
   image: quay.io/example/telco-api:latest
   imagePullPolicy: IfNotPresent
@@ -87,7 +150,7 @@ churn:
     protocolVersion: v2
   storage:
     uri: s3://telco-models/churn/lightgbm-model.txt
-    existingSecret: telco-churn-model-storage
+    existingSecret: telco-model-storage
   serviceAccount:
     name: telco-churn-model
   networkPolicy:
@@ -113,7 +176,7 @@ fraud:
     protocolVersion: v2
   storage:
     uri: s3://telco-models/fraud/sklearn-model.joblib
-    existingSecret: telco-fraud-model-storage
+    existingSecret: telco-model-storage
   serviceAccount:
     name: telco-fraud-model
   networkPolicy:
@@ -139,7 +202,7 @@ qoe:
     protocolVersion: v2
   storage:
     uri: s3://telco-models/qoe/starlink-model.joblib
-    existingSecret: telco-qoe-model-storage
+    existingSecret: telco-model-storage
   serviceAccount:
     name: telco-qoe-model
   networkPolicy:

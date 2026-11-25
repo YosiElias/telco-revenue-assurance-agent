@@ -8,7 +8,7 @@ metadata:
     app.kubernetes.io/instance: {{ .Release.Name }}
     app.kubernetes.io/component: qoe-model
   annotations:
-    serving.kserve.io/storage-spec-secret: {{ .Values.qoe.storage.existingSecret }}
+    serving.kserve.io/storage-spec-secret: {{ include "telco-revenue-assurance.modelStorageSecretName" . }}
 spec:
   predictor:
     serviceAccountName: {{ .Values.qoe.serviceAccount.name }}

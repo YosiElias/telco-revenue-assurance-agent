@@ -1,0 +1,207 @@
+{{- if (index .Values "aws-compatible-storage").enabled }}
+{{- range $model, $artifact := .Values.modelStorage.bootstrap.artifacts }}
+{{- if not $artifact.source }}
+{{- fail (printf "modelStorage.bootstrap.artifacts.%s.source is required when aws-compatible-storage is enabled" $model) }}
+{{- end }}
+{{- if not $artifact.key }}
+{{- fail (printf "modelStorage.bootstrap.artifacts.%s.key is required when aws-compatible-storage is enabled" $model) }}
+{{- end }}
+{{- if not $artifact.version }}
+{{- fail (printf "modelStorage.bootstrap.artifacts.%s.version is required when aws-compatible-storage is enabled" $model) }}
+{{- end }}
+{{- if not (regexMatch "^[a-fA-F0-9]{64}$" $artifact.sha256) }}
+{{- fail (printf "modelStorage.bootstrap.artifacts.%s.sha256 must be the release artifact's 64-character SHA-256 checksum" $model) }}
+{{- end }}
+{{- $modelValues := index $.Values $model }}
+{{- if ne $artifact.version $modelValues.model.version }}
+{{- fail (printf "modelStorage.bootstrap.artifacts.%s.version does not match %s.model.version" $model $model) }}
+{{- end }}
+{{- $expectedUri := printf "s3://%s/%s" $.Values.modelStorage.bucket $artifact.key }}
+{{- if ne $modelValues.storage.uri $expectedUri }}
+{{- fail (printf "%s.storage.uri must equal %s" $model $expectedUri) }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-model-storage-bootstrap
+  labels:
+    app.kubernetes.io/name: telco-revenue-assurance
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: model-storage-bootstrap
+data:
+  bootstrap.sh: |
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    bucket="${MODEL_STORAGE_BUCKET:?}"
+    endpoint="${S3_ENDPOINT:?}"
+    region="${AWS_REGION:?}"
+
+    for attempt in $(seq 1 60); do
+      if aws --endpoint-url "${endpoint}" s3api list-buckets >/dev/null 2>&1; then
+        ready=true
+        break
+      fi
+      sleep 5
+    done
+    if [[ "${ready:-}" != "true" ]]; then
+      echo "S3 endpoint did not become ready" >&2
+      exit 2
+    fi
+
+    if ! aws --endpoint-url "${endpoint}" s3api head-bucket --bucket "${bucket}" >/dev/null 2>&1; then
+      aws --endpoint-url "${endpoint}" s3api create-bucket \
+        --bucket "${bucket}" --region "${region}"
+    fi
+
+    verify_source() {
+      local source="$1"
+      local expected_checksum="$2"
+      local path="$3"
+      local actual_checksum
+
+      curl --fail --location --retry 3 --retry-delay 2 --output "${path}" "${source}"
+      actual_checksum="$(sha256sum "${path}" | awk '{print $1}')"
+      if [[ "${actual_checksum}" != "${expected_checksum}" ]]; then
+        echo "Source checksum mismatch for ${source}: expected ${expected_checksum}, got ${actual_checksum}" >&2
+        exit 3
+      fi
+    }
+
+    upload_artifact() {
+      local model="$1"
+      local source="$2"
+      local key="$3"
+      local version="$4"
+      local expected_checksum="$5"
+      local source_path
+      local object_path
+      local object_checksum
+      local stored_version
+      local stored_source
+
+      source_path="$(mktemp)"
+      object_path="$(mktemp)"
+      trap 'rm -f "${source_path}" "${object_path}"' RETURN
+      verify_source "${source}" "${expected_checksum}" "${source_path}"
+
+      if aws --endpoint-url "${endpoint}" s3api head-object \
+        --bucket "${bucket}" --key "${key}" >/dev/null 2>&1; then
+        aws --endpoint-url "${endpoint}" s3api get-object \
+          --bucket "${bucket}" --key "${key}" "${object_path}" >/dev/null
+        object_checksum="$(sha256sum "${object_path}" | awk '{print $1}')"
+        if [[ "${object_checksum}" != "${expected_checksum}" ]]; then
+          echo "Destination checksum mismatch for ${key}: expected ${expected_checksum}, got ${object_checksum}" >&2
+          exit 4
+        fi
+        stored_version="$(aws --endpoint-url "${endpoint}" s3api head-object \
+          --bucket "${bucket}" --key "${key}" --query 'Metadata.model-version' --output text)"
+        stored_source="$(aws --endpoint-url "${endpoint}" s3api head-object \
+          --bucket "${bucket}" --key "${key}" --query 'Metadata.model-source' --output text)"
+        if [[ "${stored_version}" != "${version}" || "${stored_source}" != "${source}" ]]; then
+          echo "Destination provenance mismatch for ${key}" >&2
+          exit 5
+        fi
+      else
+        aws --endpoint-url "${endpoint}" s3api put-object \
+          --bucket "${bucket}" \
+          --key "${key}" \
+          --body "${source_path}" \
+          --metadata "sha256=${expected_checksum},model-version=${version},model-source=${source}" \
+          --checksum-algorithm SHA256 >/dev/null
+      fi
+      printf 'Verified %s model artifact at s3://%s/%s\n' "${model}" "${bucket}" "${key}"
+    }
+
+    for model in churn fraud qoe; do
+      source_variable="${model^^}_MODEL_SOURCE"
+      key_variable="${model^^}_MODEL_KEY"
+      version_variable="${model^^}_MODEL_VERSION"
+      checksum_variable="${model^^}_MODEL_CHECKSUM"
+      upload_artifact "${model}" "${!source_variable}" "${!key_variable}" \
+        "${!version_variable}" "${!checksum_variable}"
+    done
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-model-storage-bootstrap
+  labels:
+    app.kubernetes.io/name: telco-revenue-assurance
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: model-storage-bootstrap
+  annotations:
+    helm.sh/hook: "post-install,post-upgrade"
+    helm.sh/hook-weight: "10"
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: {{ .Values.modelStorage.bootstrap.timeoutSeconds }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: telco-revenue-assurance
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: model-storage-bootstrap
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: bootstrap-model-storage
+          image: {{ .Values.modelStorage.bootstrap.image }}
+          imagePullPolicy: {{ .Values.modelStorage.bootstrap.imagePullPolicy }}
+          command:
+            - /bin/bash
+            - /scripts/bootstrap.sh
+          env:
+            - name: HOME
+              value: /tmp
+            - name: MODEL_STORAGE_BUCKET
+              value: {{ .Values.modelStorage.bucket | quote }}
+            - name: CHURN_MODEL_SOURCE
+              value: {{ .Values.modelStorage.bootstrap.artifacts.churn.source | quote }}
+            - name: CHURN_MODEL_KEY
+              value: {{ .Values.modelStorage.bootstrap.artifacts.churn.key | quote }}
+            - name: CHURN_MODEL_VERSION
+              value: {{ .Values.modelStorage.bootstrap.artifacts.churn.version | quote }}
+            - name: CHURN_MODEL_CHECKSUM
+              value: {{ .Values.modelStorage.bootstrap.artifacts.churn.sha256 | quote }}
+            - name: FRAUD_MODEL_SOURCE
+              value: {{ .Values.modelStorage.bootstrap.artifacts.fraud.source | quote }}
+            - name: FRAUD_MODEL_KEY
+              value: {{ .Values.modelStorage.bootstrap.artifacts.fraud.key | quote }}
+            - name: FRAUD_MODEL_VERSION
+              value: {{ .Values.modelStorage.bootstrap.artifacts.fraud.version | quote }}
+            - name: FRAUD_MODEL_CHECKSUM
+              value: {{ .Values.modelStorage.bootstrap.artifacts.fraud.sha256 | quote }}
+            - name: QOE_MODEL_SOURCE
+              value: {{ .Values.modelStorage.bootstrap.artifacts.qoe.source | quote }}
+            - name: QOE_MODEL_KEY
+              value: {{ .Values.modelStorage.bootstrap.artifacts.qoe.key | quote }}
+            - name: QOE_MODEL_VERSION
+              value: {{ .Values.modelStorage.bootstrap.artifacts.qoe.version | quote }}
+            - name: QOE_MODEL_CHECKSUM
+              value: {{ .Values.modelStorage.bootstrap.artifacts.qoe.sha256 | quote }}
+          envFrom:
+            - secretRef:
+                name: {{ include "telco-revenue-assurance.modelStorageSecretName" . }}
+          resources:
+            {{- toYaml .Values.modelStorage.bootstrap.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: {{ .Release.Name }}-model-storage-bootstrap
+            defaultMode: 0555
+{{- end }}

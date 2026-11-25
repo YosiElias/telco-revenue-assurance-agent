@@ -20,6 +20,35 @@ def run_helm(*arguments: str) -> str:
     ).stdout
 
 
+MODEL_STORAGE_ARGUMENTS = (
+    "--set",
+    "aws-compatible-storage.enabled=true",
+    "--set",
+    "modelStorage.bootstrap.artifacts.churn.source=https://release.example/churn-model.txt",
+    "--set",
+    "modelStorage.bootstrap.artifacts.churn.sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "--set",
+    "modelStorage.bootstrap.artifacts.fraud.source=https://release.example/fraud-model.joblib",
+    "--set",
+    "modelStorage.bootstrap.artifacts.fraud.sha256=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "--set",
+    "modelStorage.bootstrap.artifacts.qoe.source=https://release.example/qoe-model.joblib",
+    "--set",
+    "modelStorage.bootstrap.artifacts.qoe.sha256=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+)
+
+
+def run_helm_expect_failure(*arguments: str) -> str:
+    result = subprocess.run(
+        ["helm", *arguments],
+        capture_output=True,
+        text=True,
+        cwd=REPOSITORY_ROOT,
+    )
+    assert result.returncode != 0
+    return result.stderr
+
+
 def test_chart_renders_pinned_pgvector_and_schema_aware_seed_job() -> None:
     if not any(CHART_DIR.glob("charts/*.tgz")):
         run_helm("dependency", "build", str(CHART_DIR))
@@ -265,7 +294,7 @@ def test_chart_renders_scoped_churn_kserve_service() -> None:
     assert model["protocolVersion"] == "v2"
     assert service["spec"]["predictor"]["serviceAccountName"] == "telco-churn-model"
     assert service["metadata"]["annotations"]["serving.kserve.io/storage-spec-secret"] == (
-        "telco-churn-model-storage"
+        "telco-model-storage"
     )
     assert service_account["metadata"]["labels"]["app.kubernetes.io/component"] == "churn-model"
 
@@ -311,7 +340,7 @@ def test_chart_renders_scoped_fraud_kserve_service() -> None:
     assert model["protocolVersion"] == "v2"
     assert service["spec"]["predictor"]["serviceAccountName"] == "telco-fraud-model"
     assert service["metadata"]["annotations"]["serving.kserve.io/storage-spec-secret"] == (
-        "telco-fraud-model-storage"
+        "telco-model-storage"
     )
     assert service_account["metadata"]["labels"]["app.kubernetes.io/component"] == "fraud-model"
 
@@ -400,7 +429,7 @@ def test_chart_renders_scoped_qoe_kserve_service() -> None:
     assert model["protocolVersion"] == "v2"
     assert service["spec"]["predictor"]["serviceAccountName"] == "telco-qoe-model"
     assert service["metadata"]["annotations"]["serving.kserve.io/storage-spec-secret"] == (
-        "telco-qoe-model-storage"
+        "telco-model-storage"
     )
     assert service_account["metadata"]["labels"]["app.kubernetes.io/component"] == "qoe-model"
 
@@ -449,3 +478,133 @@ def test_chart_renders_scoped_qoe_kserve_service() -> None:
     ]["data"]
     assert not any(key.startswith("TELCO_CHURN_") for key in independent_config)
     assert not any(key.startswith("TELCO_FRAUD_") for key in independent_config)
+
+
+def test_chart_preserves_external_s3_mode() -> None:
+    rendered = run_helm("template", "telco", str(CHART_DIR), "--namespace", "telco-agent")
+    documents = [document for document in yaml.safe_load_all(rendered) if document]
+    by_kind_name = {
+        (document["kind"], document["metadata"]["name"]): document for document in documents
+    }
+
+    assert ("Service", "telco-model-storage") not in by_kind_name
+    assert ("Deployment", "telco-model-storage") not in by_kind_name
+    assert ("Job", "telco-model-storage-bootstrap") not in by_kind_name
+    for model in ("churn", "fraud", "qoe"):
+        service = by_kind_name[("InferenceService", f"telco-telco-{model}")]
+        assert service["metadata"]["annotations"]["serving.kserve.io/storage-spec-secret"] == (
+            "telco-model-storage"
+        )
+
+
+def test_chart_renders_internal_model_storage_and_secure_kserve_wiring() -> None:
+    rendered = run_helm(
+        "template",
+        "telco",
+        str(CHART_DIR),
+        "--namespace",
+        "telco-agent",
+        *MODEL_STORAGE_ARGUMENTS,
+    )
+    documents = [document for document in yaml.safe_load_all(rendered) if document]
+    by_kind_name = {
+        (document["kind"], document["metadata"]["name"]): document for document in documents
+    }
+
+    service = by_kind_name[("Service", "telco-model-storage")]
+    deployment = by_kind_name[("Deployment", "telco-model-storage")]
+    config_map = by_kind_name[("ConfigMap", "telco-model-storage-config")]
+    reconciler_job = by_kind_name[("Job", "telco-model-storage-reconciler")]
+    bootstrap_job = by_kind_name[("Job", "telco-model-storage-bootstrap")]
+
+    assert service["spec"]["ports"][0] == {
+        "name": "s3-api",
+        "port": 7480,
+        "targetPort": 7480,
+        "protocol": "TCP",
+    }
+    assert deployment["metadata"]["name"] == "telco-model-storage"
+    assert config_map["data"]["AWS_S3_ENDPOINT"] == "http://telco-model-storage:7480"
+    assert config_map["data"]["AWS_DEFAULT_REGION"] == "us-east-1"
+    assert ("Route", "telco-model-storage-api") not in by_kind_name
+    assert ("Ingress", "telco-model-storage-api") not in by_kind_name
+    assert ("Secret", "telco-model-storage-credentials") not in by_kind_name
+    assert ("Secret", "telco-model-storage") not in by_kind_name
+
+    reconciler_container = reconciler_job["spec"]["template"]["spec"]["containers"][0]
+    reconciler_env = {item["name"]: item["value"] for item in reconciler_container["env"]}
+    assert reconciler_env["MODEL_STORAGE_CREDENTIALS_SECRET"] == "telco-model-storage-credentials"
+    assert reconciler_env["MODEL_STORAGE_SECRET"] == "telco-model-storage"
+    assert reconciler_env["S3_ENDPOINT"] == "http://telco-model-storage:7480"
+    assert reconciler_env["AWS_REGION"] == "us-east-1"
+
+    reconciler_script = by_kind_name[("ConfigMap", "telco-model-storage-reconciler")][
+        "data"
+    ]["reconcile.sh"]
+    for key in (
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "S3_ENDPOINT",
+        "AWS_REGION",
+        "S3_USE_HTTPS",
+        "S3_VERIFY_SSL",
+    ):
+        assert f"--from-literal={key}=" in reconciler_script
+
+    expected_storage_egress = {
+        "to": [{"podSelector": {"matchLabels": {"app": "telco-model-storage"}}}],
+        "ports": [{"protocol": "TCP", "port": 7480}],
+    }
+    expected_artifacts = {
+        "churn": "s3://telco-models/churn/lightgbm-model.txt",
+        "fraud": "s3://telco-models/fraud/sklearn-model.joblib",
+        "qoe": "s3://telco-models/qoe/starlink-model.joblib",
+    }
+    for model, storage_uri in expected_artifacts.items():
+        inference_service = by_kind_name[("InferenceService", f"telco-telco-{model}")]
+        network_policy = by_kind_name[("NetworkPolicy", f"telco-telco-{model}")]
+        assert inference_service["spec"]["predictor"]["model"]["storageUri"] == storage_uri
+        assert inference_service["metadata"]["annotations"][
+            "serving.kserve.io/storage-spec-secret"
+        ] == "telco-model-storage"
+        assert network_policy["spec"]["egress"][-1] == expected_storage_egress
+
+    bootstrap_container = bootstrap_job["spec"]["template"]["spec"]["containers"][0]
+    bootstrap_env = {item["name"]: item["value"] for item in bootstrap_container["env"]}
+    assert bootstrap_env["CHURN_MODEL_SOURCE"] == "https://release.example/churn-model.txt"
+    assert bootstrap_env["FRAUD_MODEL_SOURCE"] == "https://release.example/fraud-model.joblib"
+    assert bootstrap_env["QOE_MODEL_SOURCE"] == "https://release.example/qoe-model.joblib"
+    assert bootstrap_container["envFrom"] == [{"secretRef": {"name": "telco-model-storage"}}]
+
+    bootstrap_script = by_kind_name[("ConfigMap", "telco-model-storage-bootstrap")][
+        "data"
+    ]["bootstrap.sh"]
+    assert "Source checksum mismatch" in bootstrap_script
+    assert "Destination checksum mismatch" in bootstrap_script
+    assert "Destination provenance mismatch" in bootstrap_script
+    assert "s3api put-object" in bootstrap_script
+    assert "s3api get-object" in bootstrap_script
+    assert "s3api head-object" in bootstrap_script
+
+    for script in (reconciler_script, bootstrap_script):
+        syntax_check = subprocess.run(
+            ["bash", "-n"],
+            input=script,
+            capture_output=True,
+            text=True,
+        )
+        assert syntax_check.returncode == 0, syntax_check.stderr
+
+
+def test_model_storage_requires_verified_release_artifact_manifest() -> None:
+    stderr = run_helm_expect_failure(
+        "template",
+        "telco",
+        str(CHART_DIR),
+        "--namespace",
+        "telco-agent",
+        "--set",
+        "aws-compatible-storage.enabled=true",
+    )
+
+    assert "modelStorage.bootstrap.artifacts.churn.source is required" in stderr

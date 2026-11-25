@@ -24,8 +24,19 @@ spec:
         - protocol: TCP
           port: 53
     - to:
+        {{- if (index .Values "aws-compatible-storage").enabled }}
+        - podSelector:
+            matchLabels:
+              app: {{ .Values.modelStorage.serviceName }}
+        {{- else }}
         {{- range .Values.qoe.networkPolicy.storageCIDRs }}
         - ipBlock:
             cidr: {{ . }}
         {{- end }}
+        {{- end }}
+      {{- if (index .Values "aws-compatible-storage").enabled }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.modelStorage.servicePort }}
+      {{- end }}
 {{- end }}

@@ -109,8 +109,8 @@ helm dependency build chart
 helm install telco chart --namespace telco-agent --create-namespace
 ```
 
-The chart pins `ai-architecture-charts/pgvector` `0.5.9`, `ogx-ai` `0.8.7`, and `llm-service` `0.5.13`. It names the database Service and Secret `telco-pgvector` and creates a post-install/post-upgrade Job. The Job migrates the schema first, then invokes the same `telco-seed` entry point used locally and waits for schema readiness before writing.
-The chart also deploys the FastAPI and React applications, their Services, and an edge-terminated OpenShift Route protected by an OpenShift OAuth Proxy sidecar. The proxy uses a Secret-backed cookie secret and a TokenReview-enabled service account; Nginx forwards the authenticated identity to FastAPI, and a NetworkPolicy restricts API ingress to that frontend. Database credentials come from Secrets, and the browser receives no application bearer token. The chart independently deploys the churn, RAFM, and QoE KServe InferenceServices. Each model has its own service account, storage-secret reference, network policy, endpoint, and prediction-tool settings. The default OGX profile uses the on-cluster Llama 3.1 8B Instruct vLLM `/v1` endpoint; a remote OpenAI-compatible endpoint and model identity are configuration-driven, with the remote token supplied through a Secret.
+The chart pins `ai-architecture-charts/aws-compatible-storage` `0.2.0`, `pgvector` `0.5.9`, `ogx-ai` `0.8.7`, and `llm-service` `0.5.13`. It names the database Service and Secret `telco-pgvector` and creates a post-install/post-upgrade Job. The Job migrates the schema first, then invokes the same `telco-seed` entry point used locally and waits for schema readiness before writing.
+The chart also deploys the FastAPI and React applications, their Services, and an edge-terminated OpenShift Route protected by an OpenShift OAuth Proxy sidecar. The proxy uses a Secret-backed cookie secret and a TokenReview-enabled service account; Nginx forwards the authenticated identity to FastAPI, and a NetworkPolicy restricts API ingress to that frontend. Database credentials come from Secrets, and the browser receives no application bearer token. The chart independently deploys the churn, RAFM, and QoE KServe InferenceServices. Each model has its own service account and network policy; all three share the `telco-model-storage` KServe storage Secret. Optional in-cluster S3 is fail-closed until the three verified release artifacts and their SHA-256 checksums are supplied. See [docs/model-storage.md](docs/model-storage.md). The default OGX profile uses the on-cluster Llama 3.1 8B Instruct vLLM `/v1` endpoint; a remote OpenAI-compatible endpoint and model identity are configuration-driven, with the remote token supplied through a Secret.
 
 ## Repository structure
 
@@ -118,7 +118,7 @@ The chart also deploys the FastAPI and React applications, their Services, and a
 - `packages/api`: FastAPI scoring, metrics, authentication, and tests
 - `packages/ui`: React dashboard, TanStack Query integration, and tests
 - `packages/data-store/migrations`: Alembic schema migration
-- `chart`: Helm chart with pgvector, OGX, and vLLM dependencies
+- `chart`: Helm chart with AWS-compatible storage, pgvector, OGX, and vLLM dependencies
 - `docs`: model prediction contracts
 - `containers/seed`: buildable seed image
 - `.qs-factory`: approved architecture and pipeline specifications
