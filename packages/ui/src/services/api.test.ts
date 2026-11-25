@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { fetchMetrics, startScoringRun } from "./api";
+import { fetchMetrics, sendChatMessage, startScoringRun } from "./api";
 
 const metrics = {
   run: null,
@@ -44,6 +44,34 @@ describe("API service", () => {
       headers: {
         "Content-Type": "application/json",
       },
+      body: undefined,
+    });
+  });
+
+  it("sends authenticated chat messages with an optional session", async () => {
+    const response = {
+      session_id: "session-id",
+      question: "Why is risk concentrated?",
+      answer: "Review customer-1 first.",
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(response), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(sendChatMessage(null, "Why is risk concentrated?")).resolves.toEqual(
+      response,
+    );
+    expect(fetchMock).toHaveBeenCalledWith("/api/chat/messages", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        session_id: null,
+        message: "Why is risk concentrated?",
+      }),
     });
   });
 });

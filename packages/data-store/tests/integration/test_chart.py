@@ -65,6 +65,119 @@ def test_chart_lints() -> None:
     run_helm("lint", str(CHART_DIR))
 
 
+def test_chart_pins_and_renders_default_ogx_and_llm_profiles() -> None:
+    chart = yaml.safe_load((CHART_DIR / "Chart.yaml").read_text())
+    dependencies = {
+        dependency["name"]: dependency["version"] for dependency in chart["dependencies"]
+    }
+    assert dependencies["ogx-ai"] == "0.8.7"
+    assert dependencies["llm-service"] == "0.5.13"
+
+    rendered = run_helm("template", "telco", str(CHART_DIR), "--namespace", "telco-agent")
+    documents = [document for document in yaml.safe_load_all(rendered) if document]
+    by_kind_name = {
+        (document["kind"], document["metadata"]["name"]): document for document in documents
+    }
+
+    ogx_service = by_kind_name[("Service", "telco-ogx")]
+    ogx_deployment = by_kind_name[("Deployment", "telco-ogx")]
+    llm_service = by_kind_name[("InferenceService", "llama-3-1-8b-instruct")]
+    serving_runtime = by_kind_name[("ServingRuntime", "vllm-serving-runtime-gpu")]
+    network_policy = by_kind_name[("NetworkPolicy", "telco-ogx")]
+    remote_secret = by_kind_name[("Secret", "telco-ogx-llm-auth")]
+    config_map = by_kind_name[("ConfigMap", "run-config")]
+    api_config_map = by_kind_name[("ConfigMap", "telco-telco-prediction")]
+
+    assert ogx_service["spec"]["ports"][0]["port"] == 8321
+    assert ("Route", "ogx-ai") not in by_kind_name
+    assert llm_service["spec"]["predictor"]["model"]["args"][-2:] == [
+        "--tool-call-parser",
+        "llama3_json",
+    ]
+    assert serving_runtime["spec"]["containers"][0]["ports"][0]["containerPort"] == 8080
+    assert remote_secret["stringData"] == {"OGX_REMOTE_LLM_API_TOKEN": ""}
+
+    config = yaml.safe_load(config_map["data"]["config.yaml"])
+    inference_providers = config["providers"]["inference"]
+    assert inference_providers[0] == {
+        "provider_id": "llama-3-1-8b-instruct",
+        "provider_type": "remote::vllm",
+        "config": {
+            "base_url": "http://llama-3-1-8b-instruct-vllm.telco-agent.svc.cluster.local/v1",
+            "api_token": "${env.OGX_REMOTE_LLM_API_TOKEN:=}",
+            "max_tokens": 4096,
+            "tls_verify": False,
+        },
+    }
+    assert [provider["provider_id"] for provider in inference_providers] == [
+        "llama-3-1-8b-instruct",
+        "sentence-transformers",
+    ]
+    assert config["registered_resources"]["models"][0]["model_id"] == (
+        "meta-llama/Llama-3.1-8B-Instruct"
+    )
+
+    assert api_config_map["data"]["TELCO_OGX_ENDPOINT"] == "http://telco-ogx:8321"
+    assert api_config_map["data"]["TELCO_OGX_MODEL_ID"] == (
+        "meta-llama/Llama-3.1-8B-Instruct"
+    )
+
+    assert network_policy["spec"]["ingress"][0]["from"][0]["podSelector"]["matchLabels"][
+        "app.kubernetes.io/component"
+    ] == "api"
+    assert network_policy["spec"]["egress"][0]["to"][0]["namespaceSelector"][
+        "matchLabels"
+    ]["kubernetes.io/metadata.name"] == "openshift-dns"
+    assert network_policy["spec"]["egress"][1] == {
+        "to": [{"podSelector": {}}],
+        "ports": [{"protocol": "TCP", "port": 8080}],
+    }
+
+    ogx_container = ogx_deployment["spec"]["template"]["spec"]["containers"][0]
+    secret_refs = [
+        env_from["secretRef"]["name"]
+        for env_from in ogx_container["envFrom"]
+        if "secretRef" in env_from
+    ]
+    assert secret_refs == ["ogx-ai-env", "telco-ogx-llm-auth"]
+
+
+def test_chart_renders_remote_llm_profile_without_gpu_workload() -> None:
+    rendered = run_helm(
+        "template",
+        "telco",
+        str(CHART_DIR),
+        "--namespace",
+        "telco-agent",
+        "--set",
+        "agent.llm.onCluster=false",
+        "--set",
+        "ogx-ai.models.llama-3-1-8b-instruct.url=https://llm.example.com/v1",
+        "--set",
+        "agent.llm.remote.remoteCIDRs={203.0.113.0/24}",
+    )
+    documents = [document for document in yaml.safe_load_all(rendered) if document]
+    by_kind_name = {
+        (document["kind"], document["metadata"]["name"]): document for document in documents
+    }
+
+    assert ("InferenceService", "llama-3-1-8b-instruct") not in by_kind_name
+    assert ("ServingRuntime", "vllm-serving-runtime-gpu") not in by_kind_name
+
+    config = yaml.safe_load(
+        by_kind_name[("ConfigMap", "run-config")]["data"]["config.yaml"]
+    )
+    provider_config = config["providers"]["inference"][0]["config"]
+    assert provider_config["base_url"] == "https://llm.example.com/v1"
+    assert provider_config["api_token"] == "${env.OGX_REMOTE_LLM_API_TOKEN:=}"
+
+    network_policy = by_kind_name[("NetworkPolicy", "telco-ogx")]
+    assert network_policy["spec"]["egress"][-1] == {
+        "to": [{"ipBlock": {"cidr": "203.0.113.0/24"}}],
+        "ports": [{"protocol": "TCP", "port": 443}],
+    }
+
+
 def test_chart_renders_authenticated_app_topology() -> None:
     rendered = run_helm("template", "telco", str(CHART_DIR), "--namespace", "telco-agent")
     documents = [document for document in yaml.safe_load_all(rendered) if document]
@@ -208,7 +321,7 @@ def test_chart_renders_scoped_fraud_kserve_service() -> None:
     ] == "openshift-dns"
     assert egress[1]["to"] == [{"ipBlock": {"cidr": "10.0.0.0/8"}}]
 
-    assert config_map["data"] == {
+    expected_config = {
         "TELCO_CHURN_MODEL_ID": "telco-churn-lightgbm",
         "TELCO_CHURN_MODEL_VERSION": "1",
         "TELCO_CHURN_ENDPOINT": (
@@ -240,6 +353,7 @@ def test_chart_renders_scoped_fraud_kserve_service() -> None:
         "TELCO_QOE_CACHE_TTL_SECONDS": "300",
         "TELCO_QOE_TIMEOUT_SECONDS": "10",
     }
+    assert {key: config_map["data"][key] for key in expected_config} == expected_config
 
     fraud_only = run_helm(
         "template",

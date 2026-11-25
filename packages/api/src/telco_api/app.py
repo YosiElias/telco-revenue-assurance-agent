@@ -9,7 +9,20 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, s
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from telco_api.schemas import HealthResponse, MetricsResponse, ScoringRunResponse
+from telco_api.agent import (
+    AgentChatService,
+    AgentToolError,
+    AgentToolRegistry,
+    ChatSessionError,
+    OgxAgentRuntime,
+)
+from telco_api.schemas import (
+    ChatRequest,
+    ChatResponse,
+    HealthResponse,
+    MetricsResponse,
+    ScoringRunResponse,
+)
 from telco_api.scoring import ScoringConflictError, ScoringService
 from telco_api.settings import ApiSettings, settings_from_env
 from telco_data_store.fetch import create_customer_data_fetcher
@@ -52,10 +65,12 @@ def create_app(
     settings: ApiSettings | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     scoring_service: ScoringService | None = None,
+    chat_service: AgentChatService | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.settings = settings or settings_from_env()
+        app.state.owns_chat_service = False
         owns_engine = False
         if app.state.session_factory is None:
             engine = create_async_engine(app.state.settings.database_url)
@@ -66,13 +81,21 @@ def create_app(
             app.state.scoring_service = build_scoring_service(
                 app.state.settings, app.state.session_factory
             )
+        if app.state.chat_service is None:
+            app.state.chat_service = build_chat_service(
+                app.state.settings, app.state.session_factory, app.state.scoring_service
+            )
+            app.state.owns_chat_service = True
         yield
+        if app.state.owns_chat_service:
+            await app.state.chat_service.close()
         if owns_engine:
             await app.state.engine.dispose()
 
     app = FastAPI(title="Telco Revenue Assurance API", lifespan=lifespan)
     app.state.session_factory = session_factory
     app.state.scoring_service = scoring_service
+    app.state.chat_service = chat_service
 
     @app.get("/healthz", response_model=HealthResponse)
     async def health() -> HealthResponse:
@@ -110,6 +133,32 @@ def create_app(
         request: Request,
     ) -> MetricsResponse:
         return await request.app.state.scoring_service.metrics()
+
+    @app.post("/api/chat/messages", response_model=ChatResponse)
+    async def chat(
+        analyst: Annotated[str, Depends(require_analyst)],
+        chat_request: ChatRequest,
+        request: Request,
+    ) -> ChatResponse:
+        try:
+            return ChatResponse(
+                **await request.app.state.chat_service.send(
+                    analyst=analyst,
+                    session_id=chat_request.session_id,
+                    message=chat_request.message,
+                )
+            )
+        except ChatSessionError as error:
+            status_code = (
+                status.HTTP_404_NOT_FOUND
+                if str(error) == "chat session was not found"
+                else status.HTTP_502_BAD_GATEWAY
+            )
+            raise HTTPException(status_code=status_code, detail=str(error)) from error
+        except AgentToolError as error:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY, detail=str(error)
+            ) from error
 
     return app
 
@@ -151,6 +200,17 @@ def build_scoring_service(
             config=QoeModelConfig(batch_size=settings.qoe_batch_size),
         ),
     )
+
+
+def build_chat_service(
+    settings: ApiSettings,
+    session_factory: async_sessionmaker[AsyncSession],
+    scoring_service: ScoringService,
+) -> AgentChatService:
+    tool_registry = AgentToolRegistry(
+        scoring_service, create_customer_data_fetcher(session_factory)
+    )
+    return AgentChatService(OgxAgentRuntime(settings, tool_registry))
 
 
 app = create_app()

@@ -1,4 +1,8 @@
+import { useMutation } from "@tanstack/react-query";
+import { useState } from "react";
+
 import { useMetrics } from "../hooks/use-metrics";
+import { sendChatMessage, type ChatResponse } from "../services/api";
 
 function formatRate(value: number | null): string {
   return value === null ? "No data" : `${(value * 100).toFixed(1)}%`;
@@ -10,9 +14,53 @@ function formatNumber(value: number | null): string {
 
 export default function Dashboard() {
   const { metricsQuery, scoringMutation } = useMetrics();
+  const [chatSessionId, setChatSessionId] = useState<string | null>(null);
+  const [chatInput, setChatInput] = useState("");
+  const [chatMessages, setChatMessages] = useState<
+    Array<{ role: "analyst" | "agent"; content: string }>
+  >([]);
   const metrics = metricsQuery.data;
   const run = metrics?.run;
   const running = run?.status === "running" || scoringMutation.isPending;
+  const chatMutation = useMutation({
+    mutationFn: ({
+      sessionId,
+      message,
+    }: {
+      sessionId: string | null;
+      message: string;
+    }) => sendChatMessage(sessionId, message),
+    onMutate: ({ message }) => {
+      setChatMessages((current) => [
+        ...current,
+        { role: "analyst", content: message },
+      ]);
+    },
+    onSuccess: (response: ChatResponse) => {
+      setChatSessionId(response.session_id);
+      setChatMessages((current) => [
+        ...current,
+        { role: "agent", content: response.answer },
+      ]);
+    },
+  });
+
+  function submitChat(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const message = chatInput.trim();
+    if (!message || chatMutation.isPending) {
+      return;
+    }
+    setChatInput("");
+    chatMutation.mutate({ sessionId: chatSessionId, message });
+  }
+
+  function startNewChat() {
+    setChatSessionId(null);
+    setChatMessages([]);
+    setChatInput("");
+    chatMutation.reset();
+  }
 
   return (
     <main className="dashboard">
@@ -96,6 +144,47 @@ export default function Dashboard() {
         ) : (
           <p>No regional metrics available.</p>
         )}
+      </section>
+
+      <section className="chat">
+        <div className="chat-header">
+          <h2>Investigate results</h2>
+          <button type="button" onClick={startNewChat} className="secondary">
+            New chat
+          </button>
+        </div>
+        <div role="log" aria-live="polite" className="chat-log">
+          {chatMessages.length === 0 ? (
+            <p>Ask why churn, fraud, or quality is concentrated in a segment.</p>
+          ) : (
+            chatMessages.map((message, index) => (
+              <article key={`${message.role}-${index}`} className={message.role}>
+                <span>{message.role === "analyst" ? "You" : "Agent"}</span>
+                <p>{message.content}</p>
+              </article>
+            ))
+          )}
+          {chatMutation.isPending ? <p>Thinking…</p> : null}
+          {chatMutation.isError ? (
+            <p role="alert">Chat failed: {chatMutation.error.message}</p>
+          ) : null}
+        </div>
+        <form onSubmit={submitChat}>
+          <label htmlFor="chat-input">Analyst question</label>
+          <textarea
+            id="chat-input"
+            rows={3}
+            value={chatInput}
+            onChange={(event) => setChatInput(event.target.value)}
+            placeholder="Why is risk concentrated in the priority region?"
+          />
+          <button
+            type="submit"
+            disabled={chatMutation.isPending || !chatInput.trim()}
+          >
+            {chatMutation.isPending ? "Sending…" : "Send"}
+          </button>
+        </form>
       </section>
     </main>
   );

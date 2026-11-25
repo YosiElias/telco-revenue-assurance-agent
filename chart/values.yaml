@@ -171,3 +171,73 @@ prediction:
     cacheMaxEntries: 4096
     cacheTtlSeconds: 300
     timeoutSeconds: 10
+
+agent:
+  llm:
+    onCluster: true
+    remote:
+      existingSecret: telco-ogx-llm-auth
+      remoteCIDRs: []
+  networkPolicy:
+    enabled: true
+    dnsNamespace: openshift-dns
+
+ogx-ai:
+  fullnameOverride: telco-ogx
+  nameOverride: ogx-ai
+  replicaCount: 1
+  rawDeploymentMode: true
+  route:
+    enabled: false
+  service:
+    port: 8321
+  pgvector:
+    enabled: false
+  extraSecretRefs:
+    - name: telco-ogx-llm-auth
+  toolRuntime:
+    braveSearch:
+      enabled: false
+    tavilySearch:
+      enabled: false
+    ragRuntime:
+      enabled: false
+    modelContextProtocol:
+      enabled: false
+  toolGroups:
+    websearch:
+      enabled: false
+    rag:
+      enabled: false
+  models:
+    llama-3-1-8b-instruct:
+      id: meta-llama/Llama-3.1-8B-Instruct
+      enabled: true
+      apiToken: "${env.OGX_REMOTE_LLM_API_TOKEN:=}"
+  resources:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+    limits:
+      cpu: "2"
+      memory: 8Gi
+
+llm-service:
+  device: gpu
+  rawDeploymentMode: true
+  secret:
+    enabled: false
+  models:
+    llama-3-1-8b-instruct:
+      id: meta-llama/Llama-3.1-8B-Instruct
+      enabled: true
+      storageSize: 50Gi
+      resources:
+        requests:
+          cpu: "1"
+          memory: 16Gi
+          nvidia.com/gpu: "1"
+        limits:
+          cpu: "2"
+          memory: 32Gi
+          nvidia.com/gpu: "1"

@@ -54,3 +54,15 @@ class HealthResponse(BaseModel):
 
 class ErrorResponse(BaseModel):
     detail: Any
+
+
+class ChatRequest(BaseModel):
+    session_id: UUID | None = None
+    message: str = Field(min_length=1, max_length=4000)
+
+
+class ChatResponse(BaseModel):
+    session_id: UUID
+    question: str
+    answer: str
+    created_at: datetime

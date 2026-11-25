@@ -21,6 +21,9 @@ class ApiSettings(BaseModel):
     qoe_model_id: str = "telco-qoe-starlink"
     qoe_batch_size: int = Field(default=1024, ge=1)
     prediction_timeout_seconds: float = Field(default=10.0, gt=0)
+    ogx_endpoint: str = "http://localhost:8321"
+    ogx_model_id: str = "meta-llama/Llama-3.1-8B-Instruct"
+    chat_timeout_seconds: float = Field(default=120.0, gt=0)
 
     @model_validator(mode="after")
     def validate_authentication(self) -> ApiSettings:
@@ -50,5 +53,8 @@ def settings_from_env() -> ApiSettings:
         qoe_model_id=os.environ.get("TELCO_QOE_MODEL_ID", defaults["qoe_model_id"].default),
         qoe_batch_size=int(os.environ.get("TELCO_QOE_BATCH_SIZE", "1024")),
         prediction_timeout_seconds=float(os.environ.get("TELCO_PREDICTION_TIMEOUT_SECONDS", "10")),
+        ogx_endpoint=os.environ.get("TELCO_OGX_ENDPOINT", defaults["ogx_endpoint"].default),
+        ogx_model_id=os.environ.get("TELCO_OGX_MODEL_ID", defaults["ogx_model_id"].default),
+        chat_timeout_seconds=float(os.environ.get("TELCO_CHAT_TIMEOUT_SECONDS", "120")),
     )
     return settings

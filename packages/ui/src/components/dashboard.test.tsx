@@ -1,17 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import Dashboard from "./dashboard";
 import type { Metrics, ScoringRun } from "../services/api";
 
 const fetchMetrics = vi.hoisted(() => vi.fn());
 const startScoringRun = vi.hoisted(() => vi.fn());
+const sendChatMessage = vi.hoisted(() => vi.fn());
 
 vi.mock("../services/api", () => ({
   fetchMetrics: (...arguments_: unknown[]) => fetchMetrics(...arguments_),
   startScoringRun: (...arguments_: unknown[]) => startScoringRun(...arguments_),
+  sendChatMessage: (...arguments_: unknown[]) => sendChatMessage(...arguments_),
 }));
 
 function run(status: ScoringRun["status"], message?: string): ScoringRun {
@@ -56,6 +58,10 @@ function renderDashboard() {
 }
 
 describe("Dashboard", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
   it("shows the loading and empty states", async () => {
     let resolveMetrics: (value: Metrics) => void = () => undefined;
     fetchMetrics.mockReturnValue(
@@ -98,6 +104,53 @@ describe("Dashboard", () => {
     await waitFor(() => expect(fetchMetrics.mock.calls.length).toBeGreaterThanOrEqual(2));
     expect(await screen.findByText("75.0%")).toBeInTheDocument();
     expect(screen.getByText("2")).toBeInTheDocument();
+  });
+
+  it("sends chat follow-ups in one session and can start an isolated chat", async () => {
+    fetchMetrics.mockResolvedValue(metrics());
+    sendChatMessage
+      .mockResolvedValueOnce({
+        session_id: "session-1",
+        question: "Why is north risky?",
+        answer: "Customer-1 has overlapping churn and fraud risk.",
+        created_at: "2026-01-01T00:00:00Z",
+      })
+      .mockResolvedValueOnce({
+        session_id: "session-1",
+        question: "Rank them.",
+        answer: "Review customer-1 first.",
+        created_at: "2026-01-01T00:01:00Z",
+      })
+      .mockResolvedValueOnce({
+        session_id: "session-2",
+        question: "New investigation",
+        answer: "The separate session has no prior context.",
+        created_at: "2026-01-01T00:02:00Z",
+      });
+    renderDashboard();
+    await screen.findByText("50.0%");
+
+    const input = screen.getByLabelText("Analyst question");
+    await userEvent.setup().type(input, "Why is north risky?");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Send" }));
+    expect(
+      await screen.findByText("Customer-1 has overlapping churn and fraud risk."),
+    ).toBeInTheDocument();
+
+    await userEvent.setup().type(input, "Rank them.");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Review customer-1 first.")).toBeInTheDocument();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "New chat" }));
+    await userEvent.setup().type(input, "New investigation");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Send" }));
+    expect(
+      await screen.findByText("The separate session has no prior context."),
+    ).toBeInTheDocument();
+
+    expect(sendChatMessage).toHaveBeenNthCalledWith(1, null, "Why is north risky?");
+    expect(sendChatMessage).toHaveBeenNthCalledWith(2, "session-1", "Rank them.");
+    expect(sendChatMessage).toHaveBeenNthCalledWith(3, null, "New investigation");
   });
 
   it("shows in-progress state", async () => {

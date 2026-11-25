@@ -1,4 +1,3 @@
-{{- if or .Values.churn.enabled .Values.fraud.enabled .Values.qoe.enabled }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -8,6 +7,9 @@ metadata:
     app.kubernetes.io/instance: {{ .Release.Name }}
     app.kubernetes.io/component: prediction-tools
 data:
+  TELCO_OGX_ENDPOINT: http://telco-ogx:8321
+  TELCO_OGX_MODEL_ID: {{ (index (index .Values "ogx-ai").models "llama-3-1-8b-instruct").id | quote }}
+  TELCO_CHAT_TIMEOUT_SECONDS: "120"
 {{- if .Values.churn.enabled }}
   TELCO_CHURN_MODEL_ID: {{ .Values.churn.model.id | quote }}
   TELCO_CHURN_MODEL_VERSION: {{ .Values.churn.model.version | quote }}
@@ -34,5 +36,4 @@ data:
   TELCO_QOE_CACHE_MAX_ENTRIES: {{ .Values.prediction.qoe.cacheMaxEntries | quote }}
   TELCO_QOE_CACHE_TTL_SECONDS: {{ .Values.prediction.qoe.cacheTtlSeconds | quote }}
   TELCO_QOE_TIMEOUT_SECONDS: {{ .Values.prediction.qoe.timeoutSeconds | quote }}
-{{- end }}
 {{- end }}

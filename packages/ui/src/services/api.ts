@@ -32,12 +32,24 @@ export interface Metrics {
   empty: boolean;
 }
 
-async function request<T>(path: string, method: "GET" | "POST"): Promise<T> {
+export interface ChatResponse {
+  session_id: string;
+  question: string;
+  answer: string;
+  created_at: string;
+}
+
+async function request<T>(
+  path: string,
+  method: "GET" | "POST",
+  body?: unknown,
+): Promise<T> {
   const response = await fetch(`/api${path}`, {
     method,
     headers: {
       "Content-Type": "application/json",
     },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
     const detail = await response.text();
@@ -52,4 +64,14 @@ export function fetchMetrics(): Promise<Metrics> {
 
 export function startScoringRun(): Promise<ScoringRun> {
   return request<ScoringRun>("/scoring/runs", "POST");
+}
+
+export function sendChatMessage(
+  sessionId: string | null,
+  message: string,
+): Promise<ChatResponse> {
+  return request<ChatResponse>("/chat/messages", "POST", {
+    session_id: sessionId,
+    message,
+  });
 }

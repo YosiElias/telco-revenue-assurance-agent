@@ -90,6 +90,10 @@ The public QoE interface is `QoePredictor.predict_qoe(customer_ids)`. It fetches
 
 The FastAPI service exposes authorized on-demand scoring and persisted PostgreSQL aggregates. The React dashboard loads those metrics with TanStack Query, refreshes them after a completed run, and preserves the last complete result when a later run fails. See [docs/scoring-dashboard.md](docs/scoring-dashboard.md) for the REST contract, aggregate definitions, and deployment boundary.
 
+## Result investigation chat
+
+The dashboard sends authenticated analyst questions to FastAPI and an OGX session. Follow-ups retain session context, and separate analyst sessions remain isolated. OGX can invoke exactly four direct Python SDK tools — `predict_churn`, `predict_fraud`, `predict_qoe`, and `fetch_customer_data` — with validated ID-based inputs. Responses are grounded in the structured customer and prediction results and recommend read-only review actions.
+
 ## Deploy
 
 Build the application images:
@@ -105,8 +109,8 @@ helm dependency build chart
 helm install telco chart --namespace telco-agent --create-namespace
 ```
 
-The chart pins `ai-architecture-charts/pgvector` version `0.5.9`, names the database Service and Secret `telco-pgvector`, and creates a post-install/post-upgrade Job. The Job migrates the schema first, then invokes the same `telco-seed` entry point used locally and waits for schema readiness before writing.
-The chart also deploys the FastAPI and React applications, their Services, and an edge-terminated OpenShift Route protected by an OpenShift OAuth Proxy sidecar. The proxy uses a Secret-backed cookie secret and a TokenReview-enabled service account; Nginx forwards the authenticated identity to FastAPI, and a NetworkPolicy restricts API ingress to that frontend. Database credentials come from Secrets, and the browser receives no application bearer token. The chart independently deploys the churn, RAFM, and QoE KServe InferenceServices. Each model has its own service account, storage-secret reference, network policy, endpoint, and prediction-tool settings.
+The chart pins `ai-architecture-charts/pgvector` `0.5.9`, `ogx-ai` `0.8.7`, and `llm-service` `0.5.13`. It names the database Service and Secret `telco-pgvector` and creates a post-install/post-upgrade Job. The Job migrates the schema first, then invokes the same `telco-seed` entry point used locally and waits for schema readiness before writing.
+The chart also deploys the FastAPI and React applications, their Services, and an edge-terminated OpenShift Route protected by an OpenShift OAuth Proxy sidecar. The proxy uses a Secret-backed cookie secret and a TokenReview-enabled service account; Nginx forwards the authenticated identity to FastAPI, and a NetworkPolicy restricts API ingress to that frontend. Database credentials come from Secrets, and the browser receives no application bearer token. The chart independently deploys the churn, RAFM, and QoE KServe InferenceServices. Each model has its own service account, storage-secret reference, network policy, endpoint, and prediction-tool settings. The default OGX profile uses the on-cluster Llama 3.1 8B Instruct vLLM `/v1` endpoint; a remote OpenAI-compatible endpoint and model identity are configuration-driven, with the remote token supplied through a Secret.
 
 ## Repository structure
 
@@ -114,7 +118,7 @@ The chart also deploys the FastAPI and React applications, their Services, and a
 - `packages/api`: FastAPI scoring, metrics, authentication, and tests
 - `packages/ui`: React dashboard, TanStack Query integration, and tests
 - `packages/data-store/migrations`: Alembic schema migration
-- `chart`: Helm chart and pgvector dependency
+- `chart`: Helm chart with pgvector, OGX, and vLLM dependencies
 - `docs`: model prediction contracts
 - `containers/seed`: buildable seed image
 - `.qs-factory`: approved architecture and pipeline specifications

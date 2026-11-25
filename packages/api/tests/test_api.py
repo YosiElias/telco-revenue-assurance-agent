@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -12,10 +13,17 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from telco_api.agent import (
+    AgentChatService,
+    AgentToolError,
+    AgentToolRegistry,
+    ChatSessionError,
+)
 from telco_api.app import create_app
 from telco_api.main import run
 from telco_api.scoring import ScoringService
 from telco_api.settings import ApiSettings, settings_from_env
+from telco_data_store.fetch import create_customer_data_fetcher
 from telco_data_store.models import Base, Customer, ScoringRun, TelcoTransaction
 from telco_prediction.churn import ChurnPrediction
 from telco_prediction.fraud import FraudPrediction
@@ -25,10 +33,14 @@ from telco_prediction.qoe import QoePrediction
 class FakeChurnPredictor:
     def __init__(self) -> None:
         self.calls: list[Sequence[str]] = []
+        self._cache: dict[tuple[str, ...], list[ChurnPrediction]] = {}
 
     async def predict_churn(self, customer_ids: Sequence[str]) -> list[ChurnPrediction]:
+        cache_key = tuple(customer_ids)
+        if cache_key in self._cache:
+            return self._cache[cache_key]
         self.calls.append(customer_ids)
-        return [
+        predictions = [
             ChurnPrediction(
                 customer_id=customer_id,
                 churn_label="Will Churn" if customer_id == "customer-1" else "Will Not Churn",
@@ -36,6 +48,30 @@ class FakeChurnPredictor:
             )
             for customer_id in customer_ids
         ]
+        self._cache[cache_key] = predictions
+        return predictions
+
+
+class FakeAgentRuntime:
+    def __init__(self) -> None:
+        self.sessions: list[str] = []
+        self.turns: list[dict[str, Any]] = []
+        self.fail_next = False
+
+    async def create_session(self, session_name: str) -> str:
+        session_id = f"ogx-session-{len(self.sessions) + 1}"
+        self.sessions.append(session_id)
+        return session_id
+
+    async def create_turn(self, *, session_id: str, messages: list[dict[str, Any]]) -> Any:
+        if self.fail_next:
+            self.fail_next = False
+            raise RuntimeError("database schema and model endpoint leaked")
+        self.turns.append({"session_id": session_id, "messages": messages})
+        return SimpleNamespace(output_text=f"Analysis for {messages[0]['content']}")
+
+    async def close(self) -> None:
+        return None
 
 
 class FakeFraudPredictor:
@@ -164,19 +200,24 @@ async def api() -> AsyncIterator[tuple[httpx.AsyncClient, dict[str, Any], FastAP
         "fraud": FakeFraudPredictor(),
         "qoe": FakeQoePredictor(),
     }
-    from telco_api.scoring import ScoringService
-
+    scoring_service = ScoringService(
+        session_factory,
+        predictors["churn"],
+        predictors["fraud"],
+        predictors["qoe"],
+    )
+    tool_registry = AgentToolRegistry(
+        scoring_service, create_customer_data_fetcher(session_factory)
+    )
+    chat_runtime = FakeAgentRuntime()
     app = create_app(
         settings=ApiSettings(access_token="valid-token"),
         session_factory=session_factory,
-        scoring_service=ScoringService(
-            session_factory,
-            predictors["churn"],
-            predictors["fraud"],
-            predictors["qoe"],
-        ),
+        scoring_service=scoring_service,
+        chat_service=AgentChatService(chat_runtime),
     )
     app.state.settings = ApiSettings(access_token="valid-token")
+    app.state.chat_tool_registry = tool_registry
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client, predictors, app
@@ -209,6 +250,110 @@ async def test_scoring_run_persists_metrics_for_new_sessions(
         "average_qoe": 4.0,
         "customer_count": 1,
     }
+
+
+async def test_chat_requires_authentication_and_preserves_isolated_sessions(
+    api: tuple[httpx.AsyncClient, dict[str, Any], FastAPI],
+) -> None:
+    client, _, app = api
+    chat_runtime = app.state.chat_service._agent_runtime
+
+    unauthenticated = await client.post("/api/chat/messages", json={"message": "Why north?"})
+    assert unauthenticated.status_code == 401
+
+    first = await client.post(
+        "/api/chat/messages",
+        json={"message": "Why is churn concentrated in north?"},
+        headers={"Authorization": "Bearer valid-token"},
+    )
+    assert first.status_code == 200
+    first_body = first.json()
+    assert first_body["question"] == "Why is churn concentrated in north?"
+    assert first_body["answer"] == "Analysis for Why is churn concentrated in north?"
+
+    follow_up = await client.post(
+        "/api/chat/messages",
+        json={"session_id": first_body["session_id"], "message": "Rank those customers."},
+        headers={"Authorization": "Bearer valid-token"},
+    )
+    assert follow_up.status_code == 200
+    assert follow_up.json()["session_id"] == first_body["session_id"]
+    assert chat_runtime.turns[0]["session_id"] == chat_runtime.turns[1]["session_id"]
+
+    separate = await client.post(
+        "/api/chat/messages",
+        json={"message": "Start a separate investigation."},
+        headers={"Authorization": "Bearer valid-token"},
+    )
+    assert separate.status_code == 200
+    assert chat_runtime.turns[2]["session_id"] != chat_runtime.turns[0]["session_id"]
+
+    service = app.state.chat_service
+    with pytest.raises(ChatSessionError, match="chat session was not found"):
+        await service.send(
+            analyst="another-analyst",
+            session_id=UUID(first_body["session_id"]),
+            message="Attempt to reuse a session.",
+        )
+
+
+async def test_chat_failures_do_not_leak_internal_boundaries(
+    api: tuple[httpx.AsyncClient, dict[str, Any], FastAPI],
+) -> None:
+    client, _, app = api
+    chat_runtime = app.state.chat_service._agent_runtime
+    chat_runtime.fail_next = True
+
+    response = await client.post(
+        "/api/chat/messages",
+        json={"message": "Why is fraud concentrated?"},
+        headers={"Authorization": "Bearer valid-token"},
+    )
+
+    assert response.status_code == 502
+    assert response.json() == {"detail": "chat request failed"}
+
+
+async def test_agent_exposes_exactly_four_validated_cached_tools(
+    api: tuple[httpx.AsyncClient, dict[str, Any], FastAPI],
+) -> None:
+    _, predictors, app = api
+    registry = app.state.chat_tool_registry
+    assert registry.tool_names == {
+        "predict_churn",
+        "predict_fraud",
+        "predict_qoe",
+        "fetch_customer_data",
+    }
+    assert len(registry.tools) == 4
+    for tool in registry.tools:
+        assert tool.get_input_schema()["additionalProperties"] is False
+
+    first_churn = await registry.dispatch(
+        "predict_churn", {"customer_ids": ["customer-1", "customer-2"]}
+    )
+    second_churn = await registry.dispatch(
+        "predict_churn", {"customer_ids": ["customer-1", "customer-2"]}
+    )
+    assert first_churn == second_churn
+    assert predictors["churn"].calls == [["customer-1", "customer-2"]]
+
+    fraud = await registry.dispatch("predict_fraud", {"customer_ids": ["customer-1"]})
+    qoe = await registry.dispatch("predict_qoe", {"customer_ids": ["customer-1"]})
+    fetched = await registry.dispatch(
+        "fetch_customer_data",
+        {"customer_ids": ["customer-1"], "fields": ["customer_id", "dollar_weight"]},
+    )
+    assert [prediction["customer_id"] for prediction in fraud] == ["customer-1"]
+    assert [prediction["customer_id"] for prediction in qoe] == ["customer-1"]
+    assert fetched["customers"] == [{"customer_id": "customer-1", "dollar_weight": 10.0}]
+
+    with pytest.raises(AgentToolError, match="invalid predict_churn arguments"):
+        await registry.dispatch(
+            "predict_churn", {"customer_ids": ["customer-1"], "features": [1.0]}
+        )
+    with pytest.raises(AgentToolError, match="unknown tool: fetch_raw_schema"):
+        await registry.dispatch("fetch_raw_schema", {"customer_ids": ["customer-1"]})
 
 
 async def test_empty_metrics_are_reported_without_authentication_leak(
@@ -308,6 +453,7 @@ async def test_default_lifespan_builds_scoring_service() -> None:
     async with app.router.lifespan_context(app):
         assert app.state.settings is settings
         assert app.state.scoring_service is not None
+        assert app.state.chat_service is not None
         assert app.state.scoring_service.churn_predictor.config.batch_size == 512
         assert app.state.scoring_service.fraud_predictor.config.batch_size == 1024
         assert app.state.scoring_service.qoe_predictor.config.batch_size == 1024
@@ -330,6 +476,9 @@ def test_settings_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TELCO_QOE_MODEL_ID", "qoe-model")
     monkeypatch.setenv("TELCO_QOE_BATCH_SIZE", "13")
     monkeypatch.setenv("TELCO_PREDICTION_TIMEOUT_SECONDS", "3.5")
+    monkeypatch.setenv("TELCO_OGX_ENDPOINT", "http://ogx:8321")
+    monkeypatch.setenv("TELCO_OGX_MODEL_ID", "llama-model")
+    monkeypatch.setenv("TELCO_CHAT_TIMEOUT_SECONDS", "45")
 
     settings = settings_from_env()
 
@@ -346,6 +495,9 @@ def test_settings_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.qoe_model_id == "qoe-model"
     assert settings.qoe_batch_size == 13
     assert settings.prediction_timeout_seconds == 3.5
+    assert settings.ogx_endpoint == "http://ogx:8321"
+    assert settings.ogx_model_id == "llama-model"
+    assert settings.chat_timeout_seconds == 45
 
 
 def test_settings_from_env_supports_oauth_proxy_mode(monkeypatch: pytest.MonkeyPatch) -> None:

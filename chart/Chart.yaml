@@ -7,6 +7,13 @@ appVersion: "1.0.0"
 maintainers:
   - name: Telco Revenue Assurance Team
 dependencies:
+  - name: llm-service
+    version: 0.5.13
+    repository: https://rh-ai-quickstart.github.io/ai-architecture-charts/
+    condition: agent.llm.onCluster
+  - name: ogx-ai
+    version: 0.8.7
+    repository: https://rh-ai-quickstart.github.io/ai-architecture-charts/
   - name: pgvector
     version: 0.5.9
     repository: https://rh-ai-quickstart.github.io/ai-architecture-charts/

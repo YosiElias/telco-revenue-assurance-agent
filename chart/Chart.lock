@@ -1,6 +1,12 @@
 dependencies:
+- name: llm-service
+  repository: https://rh-ai-quickstart.github.io/ai-architecture-charts/
+  version: 0.5.13
+- name: ogx-ai
+  repository: https://rh-ai-quickstart.github.io/ai-architecture-charts/
+  version: 0.8.7
 - name: pgvector
   repository: https://rh-ai-quickstart.github.io/ai-architecture-charts/
   version: 0.5.9
-digest: sha256:24546de83eb419c94db2f55c4af36f0fd5dc408f7f83699b1f7ed5eb26e95fe1
-generated: "2026-11-25T01:16:19.665137411+02:00"
+digest: sha256:f714b2d7ed438469dfdbd587a0bc9e8552702e469be4b4dbb49566e12773acea
+generated: "2026-11-25T13:54:14.590175593+02:00"
