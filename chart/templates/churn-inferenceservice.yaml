@@ -1,0 +1,23 @@
+{{- if .Values.churn.enabled }}
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: {{ include "telco-revenue-assurance.churnName" . }}
+  labels:
+    app.kubernetes.io/name: telco-revenue-assurance
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: churn-model
+  annotations:
+    serving.kserve.io/storage-spec-secret: {{ .Values.churn.storage.existingSecret }}
+spec:
+  predictor:
+    serviceAccountName: {{ .Values.churn.serviceAccount.name }}
+    model:
+      modelFormat:
+        name: {{ .Values.churn.model.format }}
+      runtime: {{ .Values.churn.model.runtime }}
+      storageUri: {{ .Values.churn.storage.uri }}
+      protocolVersion: {{ .Values.churn.model.protocolVersion }}
+      resources:
+        {{- toYaml .Values.churn.resources | nindent 8 }}
+{{- end }}

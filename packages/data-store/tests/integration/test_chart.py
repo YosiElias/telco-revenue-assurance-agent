@@ -58,3 +58,46 @@ def test_chart_renders_pinned_pgvector_and_schema_aware_seed_job() -> None:
             "name": "telco-pgvector",
             "key": "dbname",
         }
+
+
+def test_chart_renders_scoped_churn_kserve_service() -> None:
+    rendered = run_helm("template", "telco", str(CHART_DIR), "--namespace", "telco-agent")
+    documents = [document for document in yaml.safe_load_all(rendered) if document]
+    by_kind_name = {
+        (document["kind"], document["metadata"]["name"]): document for document in documents
+    }
+
+    service = by_kind_name[("InferenceService", "telco-telco-churn")]
+    service_account = by_kind_name[("ServiceAccount", "telco-churn-model")]
+    network_policy = by_kind_name[("NetworkPolicy", "telco-telco-churn")]
+    config_map = by_kind_name[("ConfigMap", "telco-telco-prediction")]
+
+    model = service["spec"]["predictor"]["model"]
+    assert model["modelFormat"] == {"name": "lightgbm"}
+    assert model["runtime"] == "kserve-mlserver"
+    assert model["storageUri"] == "s3://telco-models/churn/lightgbm-model.txt"
+    assert model["protocolVersion"] == "v2"
+    assert service["spec"]["predictor"]["serviceAccountName"] == "telco-churn-model"
+    assert service["metadata"]["annotations"]["serving.kserve.io/storage-spec-secret"] == (
+        "telco-churn-model-storage"
+    )
+    assert service_account["metadata"]["labels"]["app.kubernetes.io/component"] == "churn-model"
+
+    egress = network_policy["spec"]["egress"]
+    assert egress[0]["to"][0]["namespaceSelector"]["matchLabels"][
+        "kubernetes.io/metadata.name"
+    ] == "openshift-dns"
+    assert egress[1]["to"] == [{"ipBlock": {"cidr": "10.0.0.0/8"}}]
+
+    assert config_map["data"] == {
+        "TELCO_CHURN_MODEL_ID": "telco-churn-lightgbm",
+        "TELCO_CHURN_MODEL_VERSION": "1",
+        "TELCO_CHURN_ENDPOINT": (
+            "http://telco-telco-churn-predictor.telco-agent.svc.cluster.local"
+            "/v2/models/telco-telco-churn/infer"
+        ),
+        "TELCO_CHURN_BATCH_SIZE": "512",
+        "TELCO_CHURN_CACHE_MAX_ENTRIES": "1024",
+        "TELCO_CHURN_CACHE_TTL_SECONDS": "300",
+        "TELCO_CHURN_TIMEOUT_SECONDS": "10",
+    }

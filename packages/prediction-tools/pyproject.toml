@@ -1,0 +1,16 @@
+[project]
+name = "telco-prediction"
+version = "0.1.0"
+description = "Cached prediction tools for telco revenue assurance"
+requires-python = ">=3.12"
+dependencies = [
+  "pydantic>=2.10",
+  "telco-data-store",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/telco_prediction"]

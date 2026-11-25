@@ -30,3 +30,36 @@ seed:
     limits:
       cpu: "1"
       memory: 1Gi
+
+churn:
+  enabled: true
+  model:
+    id: telco-churn-lightgbm
+    version: "1"
+    format: lightgbm
+    runtime: kserve-mlserver
+    protocolVersion: v2
+  storage:
+    uri: s3://telco-models/churn/lightgbm-model.txt
+    existingSecret: telco-churn-model-storage
+  serviceAccount:
+    name: telco-churn-model
+  networkPolicy:
+    enabled: true
+    dnsNamespace: openshift-dns
+    storageCIDRs:
+      - 10.0.0.0/8
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+prediction:
+  churn:
+    batchSize: 512
+    cacheMaxEntries: 1024
+    cacheTtlSeconds: 300
+    timeoutSeconds: 10

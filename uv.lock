@@ -5,6 +5,7 @@ requires-python = ">=3.12"
 [manifest]
 members = [
     "telco-data-store",
+    "telco-prediction",
     "telco-revenue-assurance",
 ]
 
@@ -946,11 +947,27 @@ requires-dist = [
 ]
 
 [[package]]
+name = "telco-prediction"
+version = "0.1.0"
+source = { editable = "packages/prediction-tools" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "telco-data-store" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.10" },
+    { name = "telco-data-store", editable = "packages/data-store" },
+]
+
+[[package]]
 name = "telco-revenue-assurance"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "telco-data-store" },
+    { name = "telco-prediction" },
 ]
 
 [package.dev-dependencies]
@@ -964,7 +981,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "telco-data-store", editable = "packages/data-store" }]
+requires-dist = [
+    { name = "telco-data-store", editable = "packages/data-store" },
+    { name = "telco-prediction", editable = "packages/prediction-tools" },
+]
 
 [package.metadata.requires-dev]
 dev = [

@@ -75,6 +75,10 @@ The schema retains source rows in `billing_cycles`, `qoe_locations`, and `transa
 
 The public Python interface is `CustomerDataFetcher.fetch_customer_data(customer_ids, fields)`. It accepts only documented customer and transaction fields, removes duplicate IDs, omits unknown IDs, and returns JSON-safe structured records.
 
+## Churn prediction interface
+
+The public prediction interface is `ChurnPredictor.predict_churn(customer_ids)`. It fetches each customer's latest billing cycle, converts the typed fields to the configured KServe V2 contract, maps numeric output to `Will Churn` or `Will Not Churn`, and caches only successful results. The cache key includes the customer, latest-cycle identity, feature values, model identity, and output mapping. See [docs/churn-model.md](docs/churn-model.md) for the full contract and deployment settings.
+
 ## Deploy
 
 Build the seed image:

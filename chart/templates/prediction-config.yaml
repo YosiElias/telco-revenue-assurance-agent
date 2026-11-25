@@ -1,0 +1,18 @@
+{{- if .Values.churn.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "telco-revenue-assurance.fullname" . }}-prediction
+  labels:
+    app.kubernetes.io/name: telco-revenue-assurance
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: prediction-tools
+data:
+  TELCO_CHURN_MODEL_ID: {{ .Values.churn.model.id | quote }}
+  TELCO_CHURN_MODEL_VERSION: {{ .Values.churn.model.version | quote }}
+  TELCO_CHURN_ENDPOINT: {{ printf "http://%s-predictor.%s.svc.cluster.local/v2/models/%s/infer" (include "telco-revenue-assurance.churnName" .) .Release.Namespace (include "telco-revenue-assurance.churnName" .) | quote }}
+  TELCO_CHURN_BATCH_SIZE: {{ .Values.prediction.churn.batchSize | quote }}
+  TELCO_CHURN_CACHE_MAX_ENTRIES: {{ .Values.prediction.churn.cacheMaxEntries | quote }}
+  TELCO_CHURN_CACHE_TTL_SECONDS: {{ .Values.prediction.churn.cacheTtlSeconds | quote }}
+  TELCO_CHURN_TIMEOUT_SECONDS: {{ .Values.prediction.churn.timeoutSeconds | quote }}
+{{- end }}

@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from telco_prediction.cache import PredictionCache
+from telco_prediction.churn import ChurnPrediction, ChurnPredictor
 
 from telco_data_store.fetch import create_customer_data_fetcher
 from telco_data_store.models import Base
@@ -20,6 +22,16 @@ pytestmark = pytest.mark.skipif(
     not DATABASE_URL,
     reason="TEST_DATABASE_URL must point to a disposable PostgreSQL-compatible database",
 )
+
+
+class RecordingChurnClient:
+    def __init__(self) -> None:
+        self.inputs: list[list[list[float]]] = []
+
+    async def infer(self, inputs, *, datatype: str = "FP32"):
+        assert datatype == "FP32"
+        self.inputs.append([list(row) for row in inputs])
+        return [[0.9] for _ in inputs]
 
 
 async def test_postgres_seed_and_fetch() -> None:
@@ -76,5 +88,16 @@ async def test_postgres_seed_and_fetch() -> None:
         )
         assert [customer["customer_id"] for customer in result.customers] == ["C1"]
         assert all(transaction["plan_type"] == "prepaid" for transaction in result.transactions)
+
+        churn_client = RecordingChurnClient()
+        churn_predictor = ChurnPredictor(
+            fetcher, churn_client, cache=PredictionCache[ChurnPrediction]()
+        )
+        churn_predictions = await churn_predictor.predict_churn(["C1", "UNKNOWN"])
+        assert [
+            (prediction.customer_id, prediction.churn_label)
+            for prediction in churn_predictions
+        ] == [("C1", "Will Churn")]
+        assert churn_client.inputs == [[[80.0, 0.0]]]
     finally:
         await engine.dispose()

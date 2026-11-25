@@ -3,7 +3,7 @@ name = "telco-revenue-assurance"
 version = "0.1.0"
 description = "Telco revenue assurance AI workflow"
 requires-python = ">=3.12"
-dependencies = ["telco-data-store"]
+dependencies = ["telco-data-store", "telco-prediction"]
 
 [dependency-groups]
 dev = [
@@ -16,10 +16,11 @@ dev = [
 ]
 
 [tool.uv.workspace]
-members = ["packages/data-store"]
+members = ["packages/data-store", "packages/prediction-tools"]
 
 [tool.uv.sources]
 telco-data-store = { workspace = true }
+telco-prediction = { workspace = true }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
