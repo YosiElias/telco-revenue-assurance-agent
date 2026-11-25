@@ -160,6 +160,16 @@ def test_chart_renders_scoped_fraud_kserve_service() -> None:
         "TELCO_FRAUD_CACHE_MAX_ENTRIES": "4096",
         "TELCO_FRAUD_CACHE_TTL_SECONDS": "300",
         "TELCO_FRAUD_TIMEOUT_SECONDS": "10",
+        "TELCO_QOE_MODEL_ID": "telco-qoe-starlink",
+        "TELCO_QOE_MODEL_VERSION": "1",
+        "TELCO_QOE_ENDPOINT": (
+            "http://telco-telco-qoe-predictor.telco-agent.svc.cluster.local"
+            "/v2/models/telco-telco-qoe/infer"
+        ),
+        "TELCO_QOE_BATCH_SIZE": "1024",
+        "TELCO_QOE_CACHE_MAX_ENTRIES": "4096",
+        "TELCO_QOE_CACHE_TTL_SECONDS": "300",
+        "TELCO_QOE_TIMEOUT_SECONDS": "10",
     }
 
     fraud_only = run_helm(
@@ -186,3 +196,73 @@ def test_chart_renders_scoped_fraud_kserve_service() -> None:
         ("ConfigMap", "telco-telco-prediction")
     ]["data"]
     assert not any(key.startswith("TELCO_CHURN_") for key in independent_config)
+
+
+def test_chart_renders_scoped_qoe_kserve_service() -> None:
+    rendered = run_helm("template", "telco", str(CHART_DIR), "--namespace", "telco-agent")
+    documents = [document for document in yaml.safe_load_all(rendered) if document]
+    by_kind_name = {
+        (document["kind"], document["metadata"]["name"]): document for document in documents
+    }
+
+    service = by_kind_name[("InferenceService", "telco-telco-qoe")]
+    service_account = by_kind_name[("ServiceAccount", "telco-qoe-model")]
+    network_policy = by_kind_name[("NetworkPolicy", "telco-telco-qoe")]
+    config_map = by_kind_name[("ConfigMap", "telco-telco-prediction")]
+
+    model = service["spec"]["predictor"]["model"]
+    assert model["modelFormat"] == {"name": "sklearn"}
+    assert model["runtime"] == "kserve-mlserver"
+    assert model["storageUri"] == "s3://telco-models/qoe/starlink-model.joblib"
+    assert model["protocolVersion"] == "v2"
+    assert service["spec"]["predictor"]["serviceAccountName"] == "telco-qoe-model"
+    assert service["metadata"]["annotations"]["serving.kserve.io/storage-spec-secret"] == (
+        "telco-qoe-model-storage"
+    )
+    assert service_account["metadata"]["labels"]["app.kubernetes.io/component"] == "qoe-model"
+
+    egress = network_policy["spec"]["egress"]
+    assert egress[0]["to"][0]["namespaceSelector"]["matchLabels"][
+        "kubernetes.io/metadata.name"
+    ] == "openshift-dns"
+    assert egress[1]["to"] == [{"ipBlock": {"cidr": "10.0.0.0/8"}}]
+
+    expected_config = {
+        "TELCO_QOE_MODEL_ID": "telco-qoe-starlink",
+        "TELCO_QOE_MODEL_VERSION": "1",
+        "TELCO_QOE_ENDPOINT": (
+            "http://telco-telco-qoe-predictor.telco-agent.svc.cluster.local"
+            "/v2/models/telco-telco-qoe/infer"
+        ),
+        "TELCO_QOE_BATCH_SIZE": "1024",
+        "TELCO_QOE_CACHE_MAX_ENTRIES": "4096",
+        "TELCO_QOE_CACHE_TTL_SECONDS": "300",
+        "TELCO_QOE_TIMEOUT_SECONDS": "10",
+    }
+    assert {key: config_map["data"][key] for key in expected_config} == expected_config
+
+    qoe_only = run_helm(
+        "template",
+        "telco",
+        str(CHART_DIR),
+        "--namespace",
+        "telco-agent",
+        "--set",
+        "churn.enabled=false",
+        "--set",
+        "fraud.enabled=false",
+    )
+    independent_documents = [
+        document for document in yaml.safe_load_all(qoe_only) if document
+    ]
+    independent_by_kind_name = {
+        (document["kind"], document["metadata"]["name"]): document
+        for document in independent_documents
+    }
+    assert ("InferenceService", "telco-telco-churn") not in independent_by_kind_name
+    assert ("InferenceService", "telco-telco-fraud") not in independent_by_kind_name
+    independent_config = independent_by_kind_name[
+        ("ConfigMap", "telco-telco-prediction")
+    ]["data"]
+    assert not any(key.startswith("TELCO_CHURN_") for key in independent_config)
+    assert not any(key.startswith("TELCO_FRAUD_") for key in independent_config)

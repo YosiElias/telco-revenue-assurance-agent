@@ -9,3 +9,7 @@
 {{- define "telco-revenue-assurance.fraudName" -}}
 {{ printf "%s-fraud" (include "telco-revenue-assurance.fullname" .) }}
 {{- end }}
+
+{{- define "telco-revenue-assurance.qoeName" -}}
+{{ printf "%s-qoe" (include "telco-revenue-assurance.fullname" .) }}
+{{- end }}

@@ -8,6 +8,7 @@ from telco_prediction.errors import (
 )
 from telco_prediction.fraud import FraudModelConfig, FraudPrediction, FraudPredictor
 from telco_prediction.kserve import KServeV2Client
+from telco_prediction.qoe import QoeModelConfig, QoePrediction, QoePredictor
 
 __all__ = [
     "ChurnModelConfig",
@@ -22,5 +23,9 @@ __all__ = [
     "KServeV2Client",
     "PredictionCache",
     "PredictionError",
+    "QoeModelConfig",
+    "QoePrediction",
+    "QoePredictionError",
+    "QoePredictor",
     "stable_cache_key",
 ]

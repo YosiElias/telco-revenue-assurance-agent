@@ -1,0 +1,23 @@
+{{- if .Values.qoe.enabled }}
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: {{ include "telco-revenue-assurance.qoeName" . }}
+  labels:
+    app.kubernetes.io/name: telco-revenue-assurance
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: qoe-model
+  annotations:
+    serving.kserve.io/storage-spec-secret: {{ .Values.qoe.storage.existingSecret }}
+spec:
+  predictor:
+    serviceAccountName: {{ .Values.qoe.serviceAccount.name }}
+    model:
+      modelFormat:
+        name: {{ .Values.qoe.model.format }}
+      runtime: {{ .Values.qoe.model.runtime }}
+      storageUri: {{ .Values.qoe.storage.uri }}
+      protocolVersion: {{ .Values.qoe.model.protocolVersion }}
+      resources:
+        {{- toYaml .Values.qoe.resources | nindent 8 }}
+{{- end }}

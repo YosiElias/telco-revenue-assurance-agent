@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from telco_prediction.cache import PredictionCache
 from telco_prediction.churn import ChurnPrediction, ChurnPredictor
 from telco_prediction.fraud import FraudPrediction, FraudPredictor
+from telco_prediction.qoe import QoePrediction, QoePredictor
 
 from telco_data_store.fetch import create_customer_data_fetcher
 from telco_data_store.models import Base
@@ -43,6 +44,16 @@ class RecordingFraudClient:
         assert datatype == "FP32"
         self.inputs.append([list(row) for row in inputs])
         return [[0.1], [0.9]][: len(inputs)]
+
+
+class RecordingQoeClient:
+    def __init__(self) -> None:
+        self.inputs: list[list[list[float]]] = []
+
+    async def infer(self, inputs, *, datatype: str = "FP32"):
+        assert datatype == "FP32"
+        self.inputs.append([list(row) for row in inputs])
+        return [[2.5], [8.5]][: len(inputs)]
 
 
 async def test_postgres_seed_and_fetch() -> None:
@@ -129,5 +140,22 @@ async def test_postgres_seed_and_fetch() -> None:
                 [0.0, 20.0, 2.5, 3.0, 0.0, 1.0, 3.5, 4.0, 1.0, 22.0, 2.7, 3.7],
             ]
         ]
+
+        qoe_client = RecordingQoeClient()
+        qoe_predictor = QoePredictor(fetcher, qoe_client, cache=PredictionCache[QoePrediction]())
+        qoe_predictions = await qoe_predictor.predict_qoe(["C1", "UNKNOWN", "C2"])
+        assert [
+            (
+                prediction.customer_id,
+                prediction.latitude,
+                prediction.longitude,
+                prediction.qoe_score,
+            )
+            for prediction in qoe_predictions
+        ] == [
+            ("C1", 1.1, 1.2, 2.5),
+            ("C2", 11.8, 11.1, 8.5),
+        ]
+        assert qoe_client.inputs == [[[1.1, 1.2, 1.0, 0.0], [11.8, 11.1, 2.0, 0.0]]]
     finally:
         await engine.dispose()

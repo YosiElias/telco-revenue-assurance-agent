@@ -81,6 +81,8 @@ The public prediction interface is `ChurnPredictor.predict_churn(customer_ids)`.
 
 The public fraud interface is `FraudPredictor.predict_fraud(customer_ids)`. It fetches every transaction belonging to those customers, preserves each transaction/customer association, converts the RAFM fields to the configured KServe V2 contract, maps numeric output to `Fraud` or `Non-Fraud`, and caches only successful transaction-level results. See [docs/fraud-model.md](docs/fraud-model.md) for the full contract and deployment settings.
 
+The public QoE interface is `QoePredictor.predict_qoe(customer_ids)`. It fetches each customer's assigned coordinates, season, and weather, preserves customer/location association across batches, converts the Starlink fields to the configured KServe V2 contract, and caches only successful scores. See [docs/qoe-model.md](docs/qoe-model.md) for the full contract and deployment settings.
+
 ## Deploy
 
 Build the seed image:
@@ -97,7 +99,7 @@ helm install telco chart --namespace telco-agent --create-namespace
 ```
 
 The chart pins `ai-architecture-charts/pgvector` version `0.5.9`, names the database Service and Secret `telco-pgvector`, and creates a post-install/post-upgrade Job. The Job migrates the schema first, then invokes the same `telco-seed` entry point used locally and waits for schema readiness before writing.
-The chart also independently deploys the churn and RAFM KServe InferenceServices. Each model has its own service account, storage-secret reference, network policy, endpoint, and prediction-tool settings.
+The chart also independently deploys the churn, RAFM, and QoE KServe InferenceServices. Each model has its own service account, storage-secret reference, network policy, endpoint, and prediction-tool settings.
 
 ## Repository structure
 

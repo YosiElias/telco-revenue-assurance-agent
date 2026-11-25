@@ -1,4 +1,4 @@
-{{- if or .Values.churn.enabled .Values.fraud.enabled }}
+{{- if or .Values.churn.enabled .Values.fraud.enabled .Values.qoe.enabled }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -25,5 +25,14 @@ data:
   TELCO_FRAUD_CACHE_MAX_ENTRIES: {{ .Values.prediction.fraud.cacheMaxEntries | quote }}
   TELCO_FRAUD_CACHE_TTL_SECONDS: {{ .Values.prediction.fraud.cacheTtlSeconds | quote }}
   TELCO_FRAUD_TIMEOUT_SECONDS: {{ .Values.prediction.fraud.timeoutSeconds | quote }}
+{{- end }}
+{{- if .Values.qoe.enabled }}
+  TELCO_QOE_MODEL_ID: {{ .Values.qoe.model.id | quote }}
+  TELCO_QOE_MODEL_VERSION: {{ .Values.qoe.model.version | quote }}
+  TELCO_QOE_ENDPOINT: {{ printf "http://%s-predictor.%s.svc.cluster.local/v2/models/%s/infer" (include "telco-revenue-assurance.qoeName" .) .Release.Namespace (include "telco-revenue-assurance.qoeName" .) | quote }}
+  TELCO_QOE_BATCH_SIZE: {{ .Values.prediction.qoe.batchSize | quote }}
+  TELCO_QOE_CACHE_MAX_ENTRIES: {{ .Values.prediction.qoe.cacheMaxEntries | quote }}
+  TELCO_QOE_CACHE_TTL_SECONDS: {{ .Values.prediction.qoe.cacheTtlSeconds | quote }}
+  TELCO_QOE_TIMEOUT_SECONDS: {{ .Values.prediction.qoe.timeoutSeconds | quote }}
 {{- end }}
 {{- end }}
