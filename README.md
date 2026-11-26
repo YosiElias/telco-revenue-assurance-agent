@@ -94,6 +94,16 @@ The FastAPI service exposes authorized on-demand scoring and persisted PostgreSQ
 
 The dashboard sends authenticated analyst questions to FastAPI and an OGX session. Follow-ups retain session context, and separate analyst sessions remain isolated. OGX can invoke exactly four direct Python SDK tools — `predict_churn`, `predict_fraud`, `predict_qoe`, and `fetch_customer_data` — with validated ID-based inputs. Responses are grounded in the structured customer and prediction results and recommend read-only review actions.
 
+## Demo verification
+
+Run the three architecture-defined analyst scenarios locally:
+
+```bash
+make demo-checks-fixture
+```
+
+After the Factory deploys the chart, use the same checks against the authenticated Route. See [docs/demo-checks.md](docs/demo-checks.md) for Route, authentication, LLM-profile, Helm, and fixture-derived expectation settings. Local and OpenShift results are reported independently.
+
 ## Deploy
 
 Build the application images:

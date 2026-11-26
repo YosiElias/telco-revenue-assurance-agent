@@ -1,6 +1,6 @@
 UV ?= uv
 
-.PHONY: setup lint test test-integration helm-test image api-image ui-image build-all-images web-bootstrap web-setup web-build web-test
+.PHONY: setup lint test test-integration helm-test demo-checks-fixture demo-checks-openshift image api-image ui-image build-all-images web-bootstrap web-setup web-build web-test
 
 setup:
 	$(UV) sync --all-groups
@@ -17,6 +17,12 @@ test-integration:
 
 helm-test:
 	$(UV) run pytest packages/data-store/tests/integration/test_chart.py -q
+
+demo-checks-fixture:
+	$(UV) run telco-demo-checks --fixture
+
+demo-checks-openshift:
+	$(UV) run telco-demo-checks --live
 
 image:
 	podman build -f containers/seed/Containerfile -t telco-seed:local .
