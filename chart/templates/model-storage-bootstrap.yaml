@@ -1,4 +1,4 @@
-{{- if (index .Values "aws-compatible-storage").enabled }}
+{{- if and (index .Values "aws-compatible-storage").enabled (not .Values.modelTraining.enabled) }}
 {{- range $model, $artifact := .Values.modelStorage.bootstrap.artifacts }}
 {{- if not $artifact.source }}
 {{- fail (printf "modelStorage.bootstrap.artifacts.%s.source is required when aws-compatible-storage is enabled" $model) }}

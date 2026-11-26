@@ -1,0 +1,122 @@
+{{- if .Values.modelTraining.enabled }}
+{{- if not (index .Values "aws-compatible-storage").enabled }}
+{{- fail "modelTraining.enabled requires aws-compatible-storage.enabled=true" }}
+{{- end }}
+{{- $expectedEndpoint := printf "http://%s:%v" .Values.modelStorage.serviceName .Values.modelStorage.servicePort }}
+{{- if ne .Values.modelStorage.endpoint $expectedEndpoint }}
+{{- fail (printf "modelTraining.enabled requires project-owned modelStorage.endpoint %s" $expectedEndpoint) }}
+{{- end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "telco-revenue-assurance.fullname" . }}-model-training
+  labels:
+    app.kubernetes.io/name: telco-revenue-assurance
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: model-training
+  annotations:
+    helm.sh/hook: "post-install,post-upgrade"
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: "before-hook-creation"
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: {{ .Values.modelTraining.timeoutSeconds }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: telco-revenue-assurance
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: model-training
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: train-models
+          image: {{ .Values.modelTraining.image }}
+          imagePullPolicy: {{ .Values.modelTraining.imagePullPolicy }}
+          command: ["telco-train-models"]
+          args:
+            - --output-dir
+            - /tmp/telco-models
+            - --random-seed
+            - "{{ .Values.modelTraining.randomSeed }}"
+            - --test-size
+            - "{{ .Values.modelTraining.testSize }}"
+            - --key-prefix
+            - {{ .Values.modelTraining.keyPrefix | quote }}
+            - --qoe-epochs
+            - "{{ .Values.modelTraining.qoeEpochs }}"
+            - --qoe-batch-size
+            - "{{ .Values.modelTraining.qoeBatchSize }}"
+            - --qoe-learning-rate
+            - "{{ .Values.modelTraining.qoeLearningRate }}"
+            - --publish
+          env:
+            - name: MODEL_STORAGE_BUCKET
+              value: {{ .Values.modelStorage.bucket | quote }}
+            - name: TELCO_EXPECTED_S3_ENDPOINT
+              value: {{ .Values.modelStorage.endpoint | quote }}
+            - name: MODEL_STORAGE_WAIT_SECONDS
+              value: "{{ .Values.modelTraining.s3WaitSeconds }}"
+            - name: CHURN_MODEL_VERSION
+              value: {{ .Values.churn.model.version | quote }}
+            - name: FRAUD_MODEL_VERSION
+              value: {{ .Values.fraud.model.version | quote }}
+            - name: QOE_MODEL_VERSION
+              value: {{ .Values.qoe.model.version | quote }}
+            - name: HF_ENDPOINT
+              value: {{ .Values.modelTraining.huggingFaceEndpoint | quote }}
+          envFrom:
+            - secretRef:
+                name: {{ include "telco-revenue-assurance.modelStorageSecretName" . }}
+          resources:
+            {{- toYaml .Values.modelTraining.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "telco-revenue-assurance.fullname" . }}-model-training
+  labels:
+    app.kubernetes.io/name: telco-revenue-assurance
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: model-training
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: telco-revenue-assurance
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: model-training
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.modelTraining.dnsNamespace | default "openshift-dns" }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: {{ .Values.modelStorage.serviceName }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.modelStorage.servicePort }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}

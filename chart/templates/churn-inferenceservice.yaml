@@ -16,7 +16,7 @@ spec:
       modelFormat:
         name: {{ .Values.churn.model.format }}
       runtime: {{ .Values.churn.model.runtime }}
-      storageUri: {{ .Values.churn.storage.uri }}
+      storageUri: {{ include "telco-revenue-assurance.modelStorageUri" (list "churn" .) }}
       protocolVersion: {{ .Values.churn.model.protocolVersion }}
       resources:
         {{- toYaml .Values.churn.resources | nindent 8 }}

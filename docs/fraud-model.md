@@ -11,6 +11,6 @@ The current contract is:
 - Output: KServe V2 output `OUTPUT`; one positive-class score or a two-class distribution.
 - Labels: `>= 0.5` maps to `Fraud`; otherwise `Non-Fraud`.
 
-The default chart serves the configured scikit-learn RAFM artifact with the KServe MLServer runtime. The model storage URI, identity, endpoint, batching, timeout, and cache limits are chart values. The storage Secret is referenced by annotation and is not committed. Egress is limited to cluster DNS and the configured model-storage CIDRs.
+The default chart serves the configured RAFM ONNX artifact with the KServe MLServer runtime. The model storage URI, identity, endpoint, batching, timeout, and cache limits are chart values. The storage Secret is referenced by annotation and is not committed. Egress is limited to cluster DNS and the configured model-storage CIDRs.
 
 The pinned RAFM training dataset is `fenar/revenue_assurance` revision `c80ac8cd7a60bbdead8f756bbb2481072cf1b345`, file `telecom_revass_data.csv.xz`. Before deploying a different artifact, verify its feature order, preprocessing, output mapping, and a golden prediction with the actual artifact, then update the model version and chart values together. The cache identity includes transaction ID, customer ID, feature values, model ID/version, and output mapping, so successful entries are invalidated when any of those inputs change.

@@ -5,6 +5,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY packages/api ./packages/api
 COPY packages/data-store ./packages/data-store
+COPY packages/model-training ./packages/model-training
 COPY packages/prediction-tools ./packages/prediction-tools
 
 RUN pip install --no-cache-dir uv \

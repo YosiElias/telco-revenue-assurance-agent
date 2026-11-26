@@ -3,8 +3,12 @@
 The chart supports the same three model object keys in two deployment modes:
 
 - `churn/lightgbm-model.txt`
-- `fraud/sklearn-model.joblib`
-- `qoe/starlink-model.joblib`
+- `fraud/balanced-random-forest.onnx`
+- `qoe/starlink-model.onnx`
+
+These are the default release-artifact keys. With `modelTraining.enabled=true`,
+the chart instead serves immutable versioned training keys described in
+[model training](model-training.md), and the QoE artifact is self-contained ONNX.
 
 All KServe InferenceServices use one storage-spec Secret named `telco-model-storage`.
 
@@ -22,12 +26,11 @@ Before enabling it, provide every entry under
 - `version`: the matching model version
 - `sha256`: the artifact's 64-character SHA-256 checksum
 
-The current checkout does not contain the three trained binaries or their release
-manifest, so their checksums are unavailable and the chart intentionally leaves
-the source and checksum fields empty. Enabling in-cluster storage without a
-complete manifest fails during Helm rendering. Do not generate substitute model
-files; use the artifacts verified by the churn, RAFM, and QoE stories and record
-their real checksums in the release values.
+The current checkout does not contain release binaries, so their checksums are
+unavailable and the chart intentionally leaves the source and checksum fields
+empty. Enabling in-cluster storage without training or a complete release
+manifest fails during Helm rendering. Do not generate substitute release files;
+either use verified release artifacts or enable the training profile.
 
 A pre-install Job generates the `telco-model-storage-credentials` Secret at runtime
 if it does not already exist. It reconciles those credentials into the

@@ -67,14 +67,42 @@ modelStorage:
         sha256: ""
       fraud:
         source: ""
-        key: fraud/sklearn-model.joblib
+        key: fraud/balanced-random-forest.onnx
         version: "1"
         sha256: ""
       qoe:
         source: ""
-        key: qoe/starlink-model.joblib
+        key: qoe/starlink-model.onnx
         version: "1"
         sha256: ""
+
+modelTraining:
+  enabled: false
+  image: quay.io/example/telco-model-training:latest
+  imagePullPolicy: IfNotPresent
+  keyPrefix: trained
+  randomSeed: 42
+  testSize: 0.2
+  qoeEpochs: 200
+  qoeBatchSize: 128
+  qoeLearningRate: 0.001
+  s3WaitSeconds: 300
+  timeoutSeconds: 7200
+  huggingFaceEndpoint: https://huggingface.co
+  artifacts:
+    churn:
+      filename: lightgbm-model.txt
+    fraud:
+      filename: balanced-random-forest.onnx
+    qoe:
+      filename: starlink-model.onnx
+  resources:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+    limits:
+      cpu: "2"
+      memory: 6Gi
 
 aws-compatible-storage:
   enabled: false
@@ -171,11 +199,11 @@ fraud:
   model:
     id: telco-fraud-sklearn
     version: "1"
-    format: sklearn
+    format: onnx
     runtime: kserve-mlserver
     protocolVersion: v2
   storage:
-    uri: s3://telco-models/fraud/sklearn-model.joblib
+    uri: s3://telco-models/fraud/balanced-random-forest.onnx
     existingSecret: telco-model-storage
   serviceAccount:
     name: telco-fraud-model
@@ -197,11 +225,11 @@ qoe:
   model:
     id: telco-qoe-starlink
     version: "1"
-    format: sklearn
+    format: onnx
     runtime: kserve-mlserver
     protocolVersion: v2
   storage:
-    uri: s3://telco-models/qoe/starlink-model.joblib
+    uri: s3://telco-models/qoe/starlink-model.onnx
     existingSecret: telco-model-storage
   serviceAccount:
     name: telco-qoe-model
@@ -239,6 +267,7 @@ agent:
   llm:
     onCluster: true
     remote:
+      createSecret: true
       existingSecret: telco-ogx-llm-auth
       remoteCIDRs: []
   networkPolicy:

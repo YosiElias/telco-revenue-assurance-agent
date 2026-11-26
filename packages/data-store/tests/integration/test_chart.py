@@ -28,11 +28,11 @@ MODEL_STORAGE_ARGUMENTS = (
     "--set",
     "modelStorage.bootstrap.artifacts.churn.sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "--set",
-    "modelStorage.bootstrap.artifacts.fraud.source=https://release.example/fraud-model.joblib",
+    "modelStorage.bootstrap.artifacts.fraud.source=https://release.example/fraud-model.onnx",
     "--set",
     "modelStorage.bootstrap.artifacts.fraud.sha256=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "--set",
-    "modelStorage.bootstrap.artifacts.qoe.source=https://release.example/qoe-model.joblib",
+    "modelStorage.bootstrap.artifacts.qoe.source=https://release.example/qoe-model.onnx",
     "--set",
     "modelStorage.bootstrap.artifacts.qoe.sha256=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 )
@@ -207,6 +207,27 @@ def test_chart_renders_remote_llm_profile_without_gpu_workload() -> None:
     }
 
 
+def test_chart_can_reference_existing_remote_llm_secret() -> None:
+    rendered = run_helm(
+        "template",
+        "telco",
+        str(CHART_DIR),
+        "--namespace",
+        "telco-agent",
+        "--set",
+        "agent.llm.onCluster=false",
+        "--set",
+        "agent.llm.remote.createSecret=false",
+    )
+    documents = [document for document in yaml.safe_load_all(rendered) if document]
+
+    assert not any(
+        document.get("kind") == "Secret"
+        and document.get("metadata", {}).get("name") == "telco-ogx-llm-auth"
+        for document in documents
+    )
+
+
 def test_chart_renders_authenticated_app_topology() -> None:
     rendered = run_helm("template", "telco", str(CHART_DIR), "--namespace", "telco-agent")
     documents = [document for document in yaml.safe_load_all(rendered) if document]
@@ -334,9 +355,9 @@ def test_chart_renders_scoped_fraud_kserve_service() -> None:
     config_map = by_kind_name[("ConfigMap", "telco-telco-prediction")]
 
     model = service["spec"]["predictor"]["model"]
-    assert model["modelFormat"] == {"name": "sklearn"}
+    assert model["modelFormat"] == {"name": "onnx"}
     assert model["runtime"] == "kserve-mlserver"
-    assert model["storageUri"] == "s3://telco-models/fraud/sklearn-model.joblib"
+    assert model["storageUri"] == "s3://telco-models/fraud/balanced-random-forest.onnx"
     assert model["protocolVersion"] == "v2"
     assert service["spec"]["predictor"]["serviceAccountName"] == "telco-fraud-model"
     assert service["metadata"]["annotations"]["serving.kserve.io/storage-spec-secret"] == (
@@ -403,7 +424,7 @@ def test_chart_renders_scoped_fraud_kserve_service() -> None:
     assert ("InferenceService", "telco-telco-churn") not in independent_by_kind_name
     assert independent_by_kind_name[("InferenceService", "telco-telco-fraud")][
         "spec"
-    ]["predictor"]["model"]["modelFormat"] == {"name": "sklearn"}
+    ]["predictor"]["model"]["modelFormat"] == {"name": "onnx"}
     independent_config = independent_by_kind_name[
         ("ConfigMap", "telco-telco-prediction")
     ]["data"]
@@ -423,9 +444,9 @@ def test_chart_renders_scoped_qoe_kserve_service() -> None:
     config_map = by_kind_name[("ConfigMap", "telco-telco-prediction")]
 
     model = service["spec"]["predictor"]["model"]
-    assert model["modelFormat"] == {"name": "sklearn"}
+    assert model["modelFormat"] == {"name": "onnx"}
     assert model["runtime"] == "kserve-mlserver"
-    assert model["storageUri"] == "s3://telco-models/qoe/starlink-model.joblib"
+    assert model["storageUri"] == "s3://telco-models/qoe/starlink-model.onnx"
     assert model["protocolVersion"] == "v2"
     assert service["spec"]["predictor"]["serviceAccountName"] == "telco-qoe-model"
     assert service["metadata"]["annotations"]["serving.kserve.io/storage-spec-secret"] == (
@@ -557,8 +578,8 @@ def test_chart_renders_internal_model_storage_and_secure_kserve_wiring() -> None
     }
     expected_artifacts = {
         "churn": "s3://telco-models/churn/lightgbm-model.txt",
-        "fraud": "s3://telco-models/fraud/sklearn-model.joblib",
-        "qoe": "s3://telco-models/qoe/starlink-model.joblib",
+        "fraud": "s3://telco-models/fraud/balanced-random-forest.onnx",
+        "qoe": "s3://telco-models/qoe/starlink-model.onnx",
     }
     for model, storage_uri in expected_artifacts.items():
         inference_service = by_kind_name[("InferenceService", f"telco-telco-{model}")]
@@ -572,8 +593,8 @@ def test_chart_renders_internal_model_storage_and_secure_kserve_wiring() -> None
     bootstrap_container = bootstrap_job["spec"]["template"]["spec"]["containers"][0]
     bootstrap_env = {item["name"]: item["value"] for item in bootstrap_container["env"]}
     assert bootstrap_env["CHURN_MODEL_SOURCE"] == "https://release.example/churn-model.txt"
-    assert bootstrap_env["FRAUD_MODEL_SOURCE"] == "https://release.example/fraud-model.joblib"
-    assert bootstrap_env["QOE_MODEL_SOURCE"] == "https://release.example/qoe-model.joblib"
+    assert bootstrap_env["FRAUD_MODEL_SOURCE"] == "https://release.example/fraud-model.onnx"
+    assert bootstrap_env["QOE_MODEL_SOURCE"] == "https://release.example/qoe-model.onnx"
     assert bootstrap_container["envFrom"] == [{"secretRef": {"name": "telco-model-storage"}}]
 
     bootstrap_script = by_kind_name[("ConfigMap", "telco-model-storage-bootstrap")][
@@ -608,3 +629,67 @@ def test_model_storage_requires_verified_release_artifact_manifest() -> None:
     )
 
     assert "modelStorage.bootstrap.artifacts.churn.source is required" in stderr
+
+
+def test_chart_renders_training_mode_with_versioned_artifacts() -> None:
+    rendered = run_helm(
+        "template",
+        "telco",
+        str(CHART_DIR),
+        "--namespace",
+        "telco-agent",
+        "--set",
+        "aws-compatible-storage.enabled=true",
+        "--set",
+        "modelTraining.enabled=true",
+    )
+    documents = [document for document in yaml.safe_load_all(rendered) if document]
+    by_kind_name = {
+        (document["kind"], document["metadata"]["name"]): document
+        for document in documents
+    }
+
+    assert ("Job", "telco-model-storage-bootstrap") not in by_kind_name
+    training_job = by_kind_name[("Job", "telco-telco-model-training")]
+    training_policy = by_kind_name[("NetworkPolicy", "telco-telco-model-training")]
+    container = training_job["spec"]["template"]["spec"]["containers"][0]
+    environment = {item["name"]: item["value"] for item in container["env"]}
+    assert environment["MODEL_STORAGE_BUCKET"] == "telco-models"
+    assert environment["TELCO_EXPECTED_S3_ENDPOINT"] == "http://telco-model-storage:7480"
+    assert container["envFrom"] == [{"secretRef": {"name": "telco-model-storage"}}]
+
+    expected_uris = {
+        "churn": "s3://telco-models/trained/churn/1/lightgbm-model.txt",
+        "fraud": "s3://telco-models/trained/fraud/1/balanced-random-forest.onnx",
+        "qoe": "s3://telco-models/trained/qoe/1/starlink-model.onnx",
+    }
+    for model, uri in expected_uris.items():
+        inference_service = by_kind_name[("InferenceService", f"telco-telco-{model}")]
+        assert inference_service["spec"]["predictor"]["model"]["storageUri"] == uri
+
+    assert by_kind_name[("InferenceService", "telco-telco-qoe")]["spec"]["predictor"][
+        "model"
+    ]["modelFormat"] == {"name": "onnx"}
+    assert any(
+        rule.get("ports") == [{"protocol": "TCP", "port": 7480}]
+        for rule in training_policy["spec"]["egress"]
+    )
+    assert "AWS_SECRET_ACCESS_KEY" not in environment
+
+
+def test_training_mode_rejects_external_s3() -> None:
+    stderr = run_helm_expect_failure(
+        "template",
+        "telco",
+        str(CHART_DIR),
+        "--namespace",
+        "telco-agent",
+        "--set",
+        "aws-compatible-storage.enabled=true",
+        "--set",
+        "modelTraining.enabled=true",
+        "--set",
+        "modelStorage.endpoint=https://external.example",
+    )
+
+    assert "requires project-owned modelStorage.endpoint" in stderr

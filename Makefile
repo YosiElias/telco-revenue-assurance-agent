@@ -1,6 +1,6 @@
 UV ?= uv
 
-.PHONY: setup lint test test-integration helm-test demo-checks-fixture demo-checks-openshift image api-image ui-image build-all-images web-bootstrap web-setup web-build web-test
+.PHONY: setup lint test test-integration helm-test demo-checks-fixture demo-checks-openshift image api-image ui-image training-image build-all-images web-bootstrap web-setup web-build web-test
 
 setup:
 	$(UV) sync --all-groups
@@ -33,7 +33,10 @@ api-image:
 ui-image:
 	podman build -f containers/ui/Containerfile -t telco-ui:local .
 
-build-all-images: image api-image ui-image
+training-image:
+	podman build -f containers/training/Containerfile -t telco-model-training:local .
+
+build-all-images: image api-image ui-image training-image
 
 web-bootstrap:
 	@test -x node_modules/.bin/pnpm || npm install --no-save --no-package-lock

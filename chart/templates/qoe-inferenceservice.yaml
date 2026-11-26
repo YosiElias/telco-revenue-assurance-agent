@@ -16,7 +16,7 @@ spec:
       modelFormat:
         name: {{ .Values.qoe.model.format }}
       runtime: {{ .Values.qoe.model.runtime }}
-      storageUri: {{ .Values.qoe.storage.uri }}
+      storageUri: {{ include "telco-revenue-assurance.modelStorageUri" (list "qoe" .) }}
       protocolVersion: {{ .Values.qoe.model.protocolVersion }}
       resources:
         {{- toYaml .Values.qoe.resources | nindent 8 }}
