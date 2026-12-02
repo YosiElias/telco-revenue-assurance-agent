@@ -194,7 +194,21 @@ def train_churn(
         hyperparameters=hyperparameters,
         metrics=metrics,
         validation=validation,
-        categorical_encodings={"plan_type": {"prepaid": 0.0, "postpaid": 1.0}},
+        categorical_encodings={
+            "payment_status": {"paid": 0.0, "partial": 0.5, "unpaid": 1.0},
+            "primary_issue_type": {
+                "": 0.0,
+                "billing": 0.7,
+                "technical": 0.8,
+                "service quality": 0.6,
+            },
+            "support_channel": {
+                "": 0.0,
+                "phone": 1.0,
+                "chat": 0.5,
+                "email": 0.2,
+            },
+        },
     )
     return ArtifactResult("churn", artifact_path, key, "lightgbm", checksum, manifest)
 
@@ -266,7 +280,7 @@ def train_fraud(
     session = ort.InferenceSession(str(artifact_path), providers=["CPUExecutionProvider"])
     onnx_probabilities = session.run(
         None,
-        {"INPUTS": split.test_features[:1].astype(np.float32)},
+        {"INPUTS": split.test_features.astype(np.float32)},
     )[0]
     if not np.allclose(
         onnx_probabilities[:, -1], probabilities, rtol=1e-5, atol=1e-5

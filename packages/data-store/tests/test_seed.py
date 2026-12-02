@@ -64,7 +64,7 @@ async def migrated_engine(database_url: str):
         await connection.execute(
             text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
         )
-        await connection.execute(text("INSERT INTO alembic_version VALUES ('0001')"))
+        await connection.execute(text("INSERT INTO alembic_version VALUES ('0002')"))
     yield engine
     await engine.dispose()
 

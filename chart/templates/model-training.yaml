@@ -6,6 +6,7 @@
 {{- if ne .Values.modelStorage.endpoint $expectedEndpoint }}
 {{- fail (printf "modelTraining.enabled requires project-owned modelStorage.endpoint %s" $expectedEndpoint) }}
 {{- end }}
+{{- $useHttps := hasPrefix "https://" .Values.modelStorage.endpoint }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -65,9 +66,19 @@ spec:
               value: {{ .Values.qoe.model.version | quote }}
             - name: HF_ENDPOINT
               value: {{ .Values.modelTraining.huggingFaceEndpoint | quote }}
+            - name: HF_HOME
+              value: /tmp/huggingface
+            - name: S3_ENDPOINT
+              value: {{ .Values.modelStorage.endpoint | quote }}
+            - name: AWS_REGION
+              value: {{ (index .Values "aws-compatible-storage").s3.region | quote }}
+            - name: S3_VERIFY_SSL
+              value: {{ $useHttps | quote }}
+            - name: S3_USE_HTTPS
+              value: {{ $useHttps | quote }}
           envFrom:
             - secretRef:
-                name: {{ include "telco-revenue-assurance.modelStorageSecretName" . }}
+                name: {{ .Values.modelStorage.credentialsSecretName }}
           resources:
             {{- toYaml .Values.modelTraining.resources | nindent 12 }}
           securityContext:
@@ -76,7 +87,6 @@ spec:
               drop:
                 - ALL
             runAsNonRoot: true
-            runAsUser: 1000
             seccompProfile:
               type: RuntimeDefault
 ---
@@ -106,6 +116,10 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
+        - protocol: UDP
+          port: 5353
+        - protocol: TCP
+          port: 5353
     - to:
         - podSelector:
             matchLabels:

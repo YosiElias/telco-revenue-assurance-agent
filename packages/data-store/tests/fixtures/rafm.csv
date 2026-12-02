@@ -1,5 +1,5 @@
-Plan_Type,CallDuration,DataUsage,SMSCount,RoamingIndicator,MobileWalletUse,Cost,CellularLocationDistance,PersonalPinUsed,AvgCallDuration,AvgDataUsage,AvgCost,Fraud
-prepaid,10,1.5,2,true,false,2.5,3.0,false,12,1.7,2.7,false
-prepaid,20,2.5,3,false,true,3.5,4.0,true,22,2.7,3.7,true
-postpaid,30,3.5,4,true,true,4.5,5.0,false,32,3.7,4.7,false
-postpaid,40,4.5,5,false,false,5.5,6.0,true,42,4.7,5.7,true
+Call_Duration,Data_Usage,Sms_Count,Roaming_Indicator,MobileWallet_Use,Plan_Type,Cost,Cellular_Location_Distance,Personal_Pin_Used,Avg_Call_Duration,Avg_Data_Usage,Avg_Cost,Fraud
+10,1.5,2,true,false,prepaid,2.5,3.0,false,12,1.7,2.7,false
+20,2.5,3,false,true,prepaid,3.5,4.0,true,22,2.7,3.7,true
+30,3.5,4,true,true,postpaid,4.5,5.0,false,32,3.7,4.7,false
+40,4.5,5,false,false,postpaid,5.5,6.0,true,42,4.7,5.7,true

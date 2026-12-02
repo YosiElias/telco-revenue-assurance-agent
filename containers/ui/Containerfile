@@ -10,7 +10,7 @@ RUN pnpm install --frozen-lockfile --filter telco-ui
 COPY packages/ui ./packages/ui
 RUN pnpm --filter telco-ui build
 
-FROM nginx:1.27-alpine
+FROM nginxinc/nginx-unprivileged:1.27-alpine
 
 COPY containers/ui/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=builder /app/packages/ui/dist /usr/share/nginx/html

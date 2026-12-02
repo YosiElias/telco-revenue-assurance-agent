@@ -71,6 +71,8 @@ spec:
                 --random-seed {{ .Values.seed.randomSeed }} \
                 --qoe-churn-coupling {{ .Values.seed.qoeChurnCoupling }}
           env:
+            - name: HF_HOME
+              value: /tmp/huggingface
             - name: POSTGRES_USER
               valueFrom:
                 secretKeyRef:

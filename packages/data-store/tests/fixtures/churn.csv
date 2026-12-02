@@ -1,5 +1,5 @@
-CustomerID,BillingCycleStart,TotalBillAmount,HasChurned,Plan_Type
-C1,2024-01-01T00:00:00+00:00,20,false,prepaid
-C1,2024-02-01T00:00:00+00:00,80,true,prepaid
-C2,2024-01-01T00:00:00+00:00,30,false,postpaid
-C2,2024-02-01T00:00:00+00:00,70,false,postpaid
+CustomerID,BillingCycleStart,TotalBillAmount,HasChurned
+C1,2024-01-01T00:00:00+00:00,20,false
+C1,2024-02-01T00:00:00+00:00,80,true
+C2,2024-01-01T00:00:00+00:00,30,false
+C2,2024-02-01T00:00:00+00:00,70,false

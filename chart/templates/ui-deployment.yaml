@@ -65,11 +65,11 @@ spec:
               containerPort: 4180
           readinessProbe:
             httpGet:
-              path: /oauth2/healthz
+              path: /oauth/healthz
               port: oauth-proxy
           livenessProbe:
             httpGet:
-              path: /oauth2/healthz
+              path: /oauth/healthz
               port: oauth-proxy
           resources:
             {{- toYaml .Values.auth.oauthProxy.resources | nindent 12 }}

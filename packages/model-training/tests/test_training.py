@@ -8,9 +8,14 @@ from botocore.exceptions import ClientError
 
 from telco_data_store.settings import DatasetSource
 from telco_model_training.artifacts import ArtifactResult
-from telco_model_training.data import load_churn_dataset, split_dataset
+from telco_model_training.data import SplitDataset, load_churn_dataset, split_dataset
+from telco_model_training.models import train_fraud
 from telco_model_training.publisher import ArtifactPublicationError, S3ArtifactPublisher
-from telco_model_training.settings import PublicationSettings, TrainingSettings
+from telco_model_training.settings import (
+    FraudTrainingConfig,
+    PublicationSettings,
+    TrainingSettings,
+)
 from telco_model_training.workflow import train_all_models
 
 FIXTURES = Path(__file__).resolve().parents[2] / "data-store" / "tests" / "fixtures"
@@ -21,22 +26,7 @@ def _source(filename: str) -> DatasetSource:
 
 
 def _expanded_sources(output_dir: Path) -> tuple[DatasetSource, DatasetSource, DatasetSource]:
-    churn_path = output_dir / "churn-expanded.csv"
-    churn_path.write_text(
-        "\n".join(
-            [
-                "CustomerID,BillingCycleStart,TotalBillAmount,HasChurned,Plan_Type",
-                "C1,2024-01-01T00:00:00+00:00,20,false,prepaid",
-                "C1,2024-02-01T00:00:00+00:00,80,true,prepaid",
-                "C2,2024-01-01T00:00:00+00:00,30,false,postpaid",
-                "C3,2024-01-01T00:00:00+00:00,40,false,prepaid",
-                "C4,2024-01-01T00:00:00+00:00,90,true,postpaid",
-                "C5,2024-01-01T00:00:00+00:00,25,false,prepaid",
-                "C6,2024-01-01T00:00:00+00:00,95,true,postpaid",
-            ]
-        ),
-        encoding="utf-8",
-    )
+    churn_path = FIXTURES / "churn-upstream.csv"
     fraud_path = output_dir / "rafm-expanded.csv"
     fraud_lines = (FIXTURES / "rafm.csv").read_text().splitlines()
     fraud_path.write_text(
@@ -82,11 +72,27 @@ def _settings(output_dir: Path) -> TrainingSettings:
 
 
 def test_dataset_loading_and_split_are_deterministic() -> None:
-    source = _source("churn.csv")
+    source = _source("churn-upstream.csv")
     first = split_dataset(load_churn_dataset(source), test_size=0.2, random_state=42)
     second = split_dataset(load_churn_dataset(source), test_size=0.2, random_state=42)
 
-    assert first.feature_names == ("latest_total_bill_amount", "plan_type")
+    assert first.feature_names == (
+        "CallMinutes",
+        "DataUsageGB",
+        "SMSCount",
+        "InternetSessions",
+        "TotalBillAmount",
+        "PaymentStatus",
+        "LateFee",
+        "DiscountsApplied",
+        "SupportInteractionCount",
+        "PrimaryIssueType",
+        "ResolutionTimeMinutes",
+        "SatisfactionScore",
+        "EscalationFlag",
+        "SupportChannel",
+    )
+    assert "Plan_Type" not in first.feature_names
     assert first.train_row_numbers == second.train_row_numbers
     assert first.test_row_numbers == second.test_row_numbers
     assert np.array_equal(first.train_features, second.train_features)
@@ -118,6 +124,33 @@ def test_all_models_train_validate_and_record_provenance(tmp_path: Path) -> None
 
     report = json.loads((tmp_path / "training-report.json").read_text())
     assert {item["model"] for item in report["artifacts"]} == {"churn", "fraud", "qoe"}
+
+
+def test_fraud_onnx_validation_compares_full_test_batch(tmp_path: Path) -> None:
+    split = SplitDataset(
+        train_features=np.asarray([[0.0, 0.0], [0.0, 0.0], [1.0, 1.0], [1.0, 1.0]]),
+        test_features=np.asarray([[0.0, 0.0], [1.0, 1.0]]),
+        train_labels=np.asarray([0, 0, 1, 1]),
+        test_labels=np.asarray([0, 1]),
+        feature_names=("first", "second"),
+        source=_source("rafm.csv"),
+        train_row_numbers=(1, 2, 3, 4),
+        test_row_numbers=(5, 6),
+    )
+
+    artifact = train_fraud(
+        split,
+        output_dir=tmp_path,
+        config=FraudTrainingConfig(
+            n_estimators=3,
+            max_depth=2,
+            min_samples_split=2,
+            min_samples_leaf=1,
+        ),
+        key_prefix="trained",
+    )
+
+    assert artifact.path == tmp_path / "fraud-balanced-random-forest.onnx"
 
 
 class _BytesBody:

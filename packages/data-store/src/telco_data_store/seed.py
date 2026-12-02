@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -16,13 +16,15 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from telco_data_store.generator import (
+    RAFM_PLAN_FIELDS,
     CustomerRecord,
+    SeedGenerationError,
     generate_customers,
     iter_transactions_from_factory,
 )
 from telco_data_store.models import Base, Customer, TelcoTransaction
 from telco_data_store.settings import SeedSettings
-from telco_data_store.sources import iter_source_rows, source_signature
+from telco_data_store.sources import RawSourceRow, SourceRecord, iter_source_rows, source_signature
 
 STAGE_METADATA = MetaData()
 _STAGE_TABLES: dict[str, Table] = {}
@@ -73,7 +75,7 @@ async def wait_for_schema(engine: AsyncEngine, timeout_seconds: int) -> None:
         try:
             async with engine.connect() as connection:
                 version = await connection.scalar(text("SELECT version_num FROM alembic_version"))
-                if version == "0001":
+                if version == "0002":
                     return
                 last_error = SchemaNotReadyError(f"unexpected schema version: {version!r}")
         except Exception as error:
@@ -117,6 +119,31 @@ def _customer_row(record: CustomerRecord) -> dict[str, Any]:
     return asdict(record)
 
 
+def _observed_rafm_plan_types(rows: Iterable[RawSourceRow]) -> list[str]:
+    observed: dict[str, str] = {}
+    for row in rows:
+        value = SourceRecord(row).get(*RAFM_PLAN_FIELDS)
+        if value is not None:
+            observed.setdefault(value.casefold(), value)
+    if not observed:
+        raise SeedGenerationError("RAFM source has no observed Plan_Type values")
+    return list(observed.values())
+
+
+def _customer_plan_types(customer_ids: Sequence[str], plan_types: Sequence[str]) -> dict[str, str]:
+    if not customer_ids:
+        raise SeedGenerationError("churn source has no customer IDs")
+    if len(plan_types) > len(customer_ids):
+        raise SeedGenerationError(
+            f"cannot assign {len(plan_types)} RAFM plan types to "
+            f"{len(customer_ids)} churn customers"
+        )
+    return {
+        customer_id: plan_types[index % len(plan_types)]
+        for index, customer_id in enumerate(customer_ids)
+    }
+
+
 class SeedRunner:
     def __init__(self, settings: SeedSettings, engine: AsyncEngine | None = None):
         self.settings = settings
@@ -124,11 +151,25 @@ class SeedRunner:
 
     async def run(self) -> SeedRunSummary:
         await wait_for_schema(self.engine, self.settings.schema_wait_timeout_seconds)
+        churn_rows = list(iter_source_rows(self.settings.churn_source))
+        customer_ids = list(
+            dict.fromkeys(
+                customer_id
+                for customer_id in (
+                    SourceRecord(row).get("customer_id", "customerid") for row in churn_rows
+                )
+                if customer_id is not None
+            )
+        )
+        plan_types = _customer_plan_types(
+            customer_ids, _observed_rafm_plan_types(iter_source_rows(self.settings.rafm_source))
+        )
         customers, billing_cycles, qoe_locations = generate_customers(
-            iter_source_rows(self.settings.churn_source),
+            churn_rows,
             iter_source_rows(self.settings.qoe_source),
             self.settings.random_seed,
             self.settings.qoe_churn_coupling,
+            customer_plan_types=plan_types,
         )
 
         def rafm_row_factory():

@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Literal
 
 import numpy as np
@@ -11,7 +9,22 @@ from sklearn.model_selection import train_test_split
 from telco_data_store.settings import DatasetSource
 from telco_data_store.sources import RawSourceRow, SourceRecord, iter_source_rows
 
-CHURN_FEATURE_NAMES = ("latest_total_bill_amount", "plan_type")
+CHURN_FEATURE_NAMES = (
+    "CallMinutes",
+    "DataUsageGB",
+    "SMSCount",
+    "InternetSessions",
+    "TotalBillAmount",
+    "PaymentStatus",
+    "LateFee",
+    "DiscountsApplied",
+    "SupportInteractionCount",
+    "PrimaryIssueType",
+    "ResolutionTimeMinutes",
+    "SatisfactionScore",
+    "EscalationFlag",
+    "SupportChannel",
+)
 FRAUD_FEATURE_NAMES = (
     "plan_type",
     "call_duration",
@@ -28,8 +41,30 @@ FRAUD_FEATURE_NAMES = (
 )
 QOE_FEATURE_NAMES = ("latitude", "longitude", "season", "weather")
 PLAN_TYPE_ENCODING = {"prepaid": 0.0, "postpaid": 1.0}
+PAYMENT_STATUS_ENCODING = {"paid": 0.0, "partial": 0.5, "unpaid": 1.0}
+PRIMARY_ISSUE_TYPE_ENCODING = {
+    "": 0.0,
+    "billing": 0.7,
+    "technical": 0.8,
+    "service quality": 0.6,
+}
+SUPPORT_CHANNEL_ENCODING = {
+    "": 0.0,
+    "phone": 1.0,
+    "chat": 0.5,
+    "email": 0.2,
+}
 SEASON_ENCODING = {"winter": 0.0, "spring": 1.0, "summer": 2.0, "autumn": 3.0, "fall": 3.0}
-WEATHER_ENCODING = {"clear": 0.0, "cloudy": 1.0, "rain": 2.0, "snow": 3.0}
+WEATHER_ENCODING = {
+    "clear": 0.0,
+    "cloudy": 1.0,
+    "dense_fog": 1.0,
+    "light_rain": 1.0,
+    "moderate_rain": 2.0,
+    "rain": 2.0,
+    "heavy_rain": 3.0,
+    "snow": 3.0,
+}
 
 
 @dataclass(frozen=True)
@@ -62,16 +97,16 @@ def _boolean(value: str, field_name: str) -> float:
     raise ValueError(f"{field_name} must be a boolean, received {value!r}")
 
 
-def _float(record: SourceRecord, field_name: str) -> float:
-    value = record.get(field_name)
+def _float(record: SourceRecord, *field_names: str) -> float:
+    value = record.get(*field_names)
     if value is None:
-        raise ValueError(f"required field {field_name} is missing")
+        raise ValueError(f"required field {field_names[0]} is missing")
     try:
         parsed = float(value)
     except ValueError as error:
-        raise ValueError(f"{field_name} must be numeric") from error
+        raise ValueError(f"{field_names[0]} must be numeric") from error
     if not np.isfinite(parsed):
-        raise ValueError(f"{field_name} must be finite")
+        raise ValueError(f"{field_names[0]} must be finite")
     return parsed
 
 
@@ -89,6 +124,18 @@ def _encoded_category(
     return encoded
 
 
+def _mapped_category(
+    record: SourceRecord,
+    field_name: str,
+    encoding: dict[str, float],
+) -> float:
+    value = record.get(field_name)
+    normalized = "" if value is None else value.strip().casefold()
+    if normalized not in encoding:
+        raise ValueError(f"{field_name} has no supported category: {value!r}")
+    return encoding[normalized]
+
+
 def _churn_label(record: SourceRecord) -> int:
     value = record.get("HasChurned")
     if value is None:
@@ -96,47 +143,37 @@ def _churn_label(record: SourceRecord) -> int:
     return int(_boolean(value, "HasChurned"))
 
 
-def _latest_churn_rows(rows: Sequence[RawSourceRow]) -> list[RawSourceRow]:
-    latest: dict[str, tuple[datetime, int, RawSourceRow]] = {}
-    for row in rows:
-        record = SourceRecord(row)
-        customer_id = record.get("CustomerID")
-        cycle_start = record.get("BillingCycleStart")
-        if not customer_id or not cycle_start:
-            raise ValueError("churn rows require CustomerID and BillingCycleStart")
-        try:
-            parsed_start = datetime.fromisoformat(cycle_start.replace("Z", "+00:00"))
-        except ValueError as error:
-            raise ValueError("BillingCycleStart must be an ISO-8601 timestamp") from error
-        candidate = (parsed_start, row.row_number, row)
-        current = latest.get(customer_id)
-        if current is None or candidate[:2] > current[:2]:
-            latest[customer_id] = candidate
-    return [item[2] for item in latest.values()]
-
-
 def load_churn_dataset(source: DatasetSource) -> TrainingDataset:
-    rows = list(iter_source_rows(source))
-    latest_rows = _latest_churn_rows(rows)
-    if not latest_rows:
-        raise ValueError("churn source is empty")
     features: list[list[float]] = []
     labels: list[int] = []
-    for row in latest_rows:
+    for row in iter_source_rows(source):
         record = SourceRecord(row)
-        features.append(
-            [
-                _float(record, "TotalBillAmount"),
-                _encoded_category(record, "Plan_Type", PLAN_TYPE_ENCODING),
-            ]
-        )
+        row_features = [
+            _float(record, "CallMinutes"),
+            _float(record, "DataUsageGB"),
+            _float(record, "SMSCount"),
+            _float(record, "InternetSessions"),
+            _float(record, "TotalBillAmount"),
+            _mapped_category(record, "PaymentStatus", PAYMENT_STATUS_ENCODING),
+            _float(record, "LateFee"),
+            _float(record, "DiscountsApplied"),
+            _float(record, "SupportInteractionCount"),
+            _mapped_category(record, "PrimaryIssueType", PRIMARY_ISSUE_TYPE_ENCODING),
+            _float(record, "ResolutionTimeMinutes"),
+            _float(record, "SatisfactionScore"),
+            _boolean(record.get("EscalationFlag") or "", "EscalationFlag"),
+            _mapped_category(record, "SupportChannel", SUPPORT_CHANNEL_ENCODING),
+        ]
+        features.append(row_features)
         labels.append(_churn_label(record))
+    if not features:
+        raise ValueError("churn source is empty")
     return TrainingDataset(
         features=np.asarray(features, dtype=np.float32),
         labels=np.asarray(labels, dtype=np.int8),
         feature_names=CHURN_FEATURE_NAMES,
         source=source,
-        row_count=len(latest_rows),
+        row_count=len(features),
     )
 
 
@@ -147,13 +184,20 @@ def load_fraud_dataset(source: DatasetSource) -> TrainingDataset:
         record = SourceRecord(row)
         row_features = [_encoded_category(record, "Plan_Type", PLAN_TYPE_ENCODING)]
         for field_name in FRAUD_FEATURE_NAMES[1:]:
+            source_names = {
+                "mobile_wallet_use": (
+                    "mobile_wallet_use",
+                    "mobilewallet_use",
+                    "mobilewalletuse",
+                )
+            }.get(field_name, (field_name, field_name.replace("_", "")))
             if field_name in {"roaming_indicator", "mobile_wallet_use", "personal_pin_used"}:
-                value = record.get(_source_name(field_name))
+                value = record.get(*source_names)
                 if value is None:
                     raise ValueError(f"required field {field_name} is missing")
                 row_features.append(_boolean(value, field_name))
             else:
-                row_features.append(_float(record, _source_name(field_name)))
+                row_features.append(_float(record, *source_names))
         fraud = record.get("Fraud")
         if fraud is None:
             raise ValueError("required field Fraud is missing")
@@ -170,23 +214,6 @@ def load_fraud_dataset(source: DatasetSource) -> TrainingDataset:
     )
 
 
-def _source_name(field_name: str) -> str:
-    replacements = {
-        "call_duration": "CallDuration",
-        "data_usage": "DataUsage",
-        "sms_count": "SMSCount",
-        "roaming_indicator": "RoamingIndicator",
-        "mobile_wallet_use": "MobileWalletUse",
-        "cost": "Cost",
-        "cellular_location_distance": "CellularLocationDistance",
-        "personal_pin_used": "PersonalPinUsed",
-        "avg_call_duration": "AvgCallDuration",
-        "avg_data_usage": "AvgDataUsage",
-        "avg_cost": "AvgCost",
-    }
-    return replacements.get(field_name, field_name)
-
-
 def load_qoe_dataset(source: DatasetSource) -> TrainingDataset:
     features: list[list[float]] = []
     labels: list[float] = []
@@ -201,6 +228,8 @@ def load_qoe_dataset(source: DatasetSource) -> TrainingDataset:
             ]
         )
         score = _float(record, "qoe_score")
+        if source.profile == "full":
+            score /= 10.0
         if not 0.0 <= score <= 10.0:
             raise ValueError(f"qoe_score must be between 0 and 10, received {score}")
         features[-1].extend([])

@@ -1,0 +1,9 @@
+CustomerID,BillingCycleStart,BillingCycleEnd,CallMinutes,DataUsageGB,SMSCount,InternetSessions,TotalBillAmount,PaymentStatus,PaymentDueDate,LateFee,DiscountsApplied,SupportInteractionCount,LastInteractionDate,PrimaryIssueType,ResolutionTimeMinutes,SatisfactionScore,EscalationFlag,SupportChannel,HasChurned
+C1,2020-01-01,2020-01-31,300,10.5,100,20,75.0,Paid,2020-02-05,0.0,5.0,1,2020-01-15,Billing,30,4.5,false,Phone,false
+C2,2020-01-01,2020-01-31,250,8.0,90,18,65.0,Partial,2020-02-05,2.5,3.0,2,2020-01-16,Technical,45,3.8,true,Chat,false
+C3,2020-01-01,2020-01-31,400,12.0,120,25,90.0,Unpaid,2020-02-05,5.0,0.0,3,2020-01-17,Service Quality,60,2.9,true,Email,true
+C4,2020-01-01,2020-01-31,350,11.0,110,22,80.0,Paid,2020-02-05,0.0,4.0,1,2020-01-18,Billing,35,4.1,false,Phone,false
+C5,2020-01-01,2020-01-31,275,9.5,95,19,70.0,Partial,2020-02-05,1.5,2.5,2,2020-01-19,Technical,40,3.5,true,Chat,true
+C6,2020-01-01,2020-01-31,320,10.0,105,21,78.0,Paid,2020-02-05,0.0,3.5,1,2020-01-20,Service Quality,50,4.0,false,Email,false
+C7,2020-01-01,2020-01-31,290,9.0,98,20,72.0,Unpaid,2020-02-05,4.0,1.0,3,2020-01-21,Billing,55,3.0,true,Phone,true
+C8,2020-01-01,2020-01-31,310,10.2,102,21,74.0,Paid,2020-02-05,0.0,4.2,1,2020-01-22,Technical,42,4.2,false,Chat,false

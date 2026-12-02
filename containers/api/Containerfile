@@ -9,7 +9,7 @@ COPY packages/model-training ./packages/model-training
 COPY packages/prediction-tools ./packages/prediction-tools
 
 RUN pip install --no-cache-dir uv \
-    && uv sync --locked --no-dev \
+    && uv sync --locked --no-dev --no-editable \
     && uv cache clean
 
 FROM python:3.12-slim

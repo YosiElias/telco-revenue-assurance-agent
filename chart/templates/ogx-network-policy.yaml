@@ -35,6 +35,10 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
+        - protocol: UDP
+          port: 5353
+        - protocol: TCP
+          port: 5353
     {{- if .Values.agent.llm.onCluster }}
     - to:
         - podSelector: {}

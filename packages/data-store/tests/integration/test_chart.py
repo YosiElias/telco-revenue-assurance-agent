@@ -37,6 +37,13 @@ MODEL_STORAGE_ARGUMENTS = (
     "modelStorage.bootstrap.artifacts.qoe.sha256=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 )
 
+EXPECTED_DNS_PORTS = (
+    {"protocol": "UDP", "port": 53},
+    {"protocol": "TCP", "port": 53},
+    {"protocol": "UDP", "port": 5353},
+    {"protocol": "TCP", "port": 5353},
+)
+
 
 def run_helm_expect_failure(*arguments: str) -> str:
     result = subprocess.run(
@@ -66,6 +73,20 @@ def test_chart_renders_pinned_pgvector_and_schema_aware_seed_job() -> None:
     assert statefulset["spec"]["template"]["spec"]["containers"][0]["image"] == (
         "docker.io/pgvector/pgvector:pg17"
     )
+    statefulset_env = {
+        item["name"]: item
+        for item in statefulset["spec"]["template"]["spec"]["containers"][0]["env"]
+    }
+    for name, key in (
+        ("POSTGRES_USER", "user"),
+        ("POSTGRES_PASSWORD", "password"),
+        ("POSTGRES_PORT", "port"),
+        ("POSTGRES_DBNAME", "dbname"),
+    ):
+        assert statefulset_env[name]["valueFrom"]["secretKeyRef"] == {
+            "name": "telco-pgvector",
+            "key": key,
+        }
     assert service["spec"]["ports"][0]["port"] == 5432
     assert base64.b64decode(secret["data"]["host"]) == b"telco-pgvector"
     assert base64.b64decode(secret["data"]["dbname"]) == b"telco"
@@ -77,6 +98,8 @@ def test_chart_renders_pinned_pgvector_and_schema_aware_seed_job() -> None:
     assert "telco-migrate" in init_container["args"][0]
     assert "telco-seed" in seed_container["args"][0]
     assert "--profile full" in seed_container["args"][0]
+    seed_env = {item["name"]: item for item in seed_container["env"]}
+    assert seed_env["HF_HOME"]["value"] == "/tmp/huggingface"
     for container in (init_container, seed_container):
         env = {item["name"]: item for item in container["env"]}
         for name in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_HOST", "POSTGRES_PORT"):
@@ -110,6 +133,16 @@ def test_chart_pins_and_renders_default_ogx_and_llm_profiles() -> None:
 
     ogx_service = by_kind_name[("Service", "telco-ogx")]
     ogx_deployment = by_kind_name[("Deployment", "telco-ogx")]
+    ogx_init_container = ogx_deployment["spec"]["template"]["spec"]["initContainers"][0]
+    ogx_command = ogx_init_container["command"][-1]
+    executable_ogx_command = "\n".join(
+        line
+        for line in ogx_command.splitlines()
+        if not line.lstrip().startswith("#")
+    )
+    assert "$OGX_REMOTE_LLM_API_TOKEN" in ogx_command
+    assert "${env." not in executable_ogx_command
+    assert ":=}" not in executable_ogx_command
     llm_service = by_kind_name[("InferenceService", "llama-3-1-8b-instruct")]
     serving_runtime = by_kind_name[("ServingRuntime", "vllm-serving-runtime-gpu")]
     network_policy = by_kind_name[("NetworkPolicy", "telco-ogx")]
@@ -133,7 +166,7 @@ def test_chart_pins_and_renders_default_ogx_and_llm_profiles() -> None:
         "provider_type": "remote::vllm",
         "config": {
             "base_url": "http://llama-3-1-8b-instruct-vllm.telco-agent.svc.cluster.local/v1",
-            "api_token": "${env.OGX_REMOTE_LLM_API_TOKEN:=}",
+            "api_token": "$OGX_REMOTE_LLM_API_TOKEN",
             "max_tokens": 4096,
             "tls_verify": False,
         },
@@ -157,6 +190,7 @@ def test_chart_pins_and_renders_default_ogx_and_llm_profiles() -> None:
     assert network_policy["spec"]["egress"][0]["to"][0]["namespaceSelector"][
         "matchLabels"
     ]["kubernetes.io/metadata.name"] == "openshift-dns"
+    assert network_policy["spec"]["egress"][0]["ports"] == list(EXPECTED_DNS_PORTS)
     assert network_policy["spec"]["egress"][1] == {
         "to": [{"podSelector": {}}],
         "ports": [{"protocol": "TCP", "port": 8080}],
@@ -198,7 +232,7 @@ def test_chart_renders_remote_llm_profile_without_gpu_workload() -> None:
     )
     provider_config = config["providers"]["inference"][0]["config"]
     assert provider_config["base_url"] == "https://llm.example.com/v1"
-    assert provider_config["api_token"] == "${env.OGX_REMOTE_LLM_API_TOKEN:=}"
+    assert provider_config["api_token"] == "$OGX_REMOTE_LLM_API_TOKEN"
 
     network_policy = by_kind_name[("NetworkPolicy", "telco-ogx")]
     assert network_policy["spec"]["egress"][-1] == {
@@ -285,6 +319,8 @@ def test_chart_renders_authenticated_app_topology() -> None:
         "key": "cookie-secret",
     }
     assert oauth_proxy["ports"][0]["containerPort"] == 4180
+    assert oauth_proxy["readinessProbe"]["httpGet"]["path"] == "/oauth/healthz"
+    assert oauth_proxy["livenessProbe"]["httpGet"]["path"] == "/oauth/healthz"
 
     backend_container = backend["spec"]["template"]["spec"]["containers"][0]
     assert backend_container["image"] == "quay.io/example/telco-api:latest"
@@ -323,6 +359,7 @@ def test_chart_renders_scoped_churn_kserve_service() -> None:
     assert egress[0]["to"][0]["namespaceSelector"]["matchLabels"][
         "kubernetes.io/metadata.name"
     ] == "openshift-dns"
+    assert egress[0]["ports"] == list(EXPECTED_DNS_PORTS)
     assert egress[1]["to"] == [{"ipBlock": {"cidr": "10.0.0.0/8"}}]
 
     expected_churn_config = {
@@ -369,6 +406,7 @@ def test_chart_renders_scoped_fraud_kserve_service() -> None:
     assert egress[0]["to"][0]["namespaceSelector"]["matchLabels"][
         "kubernetes.io/metadata.name"
     ] == "openshift-dns"
+    assert egress[0]["ports"] == list(EXPECTED_DNS_PORTS)
     assert egress[1]["to"] == [{"ipBlock": {"cidr": "10.0.0.0/8"}}]
 
     expected_config = {
@@ -458,6 +496,7 @@ def test_chart_renders_scoped_qoe_kserve_service() -> None:
     assert egress[0]["to"][0]["namespaceSelector"]["matchLabels"][
         "kubernetes.io/metadata.name"
     ] == "openshift-dns"
+    assert egress[0]["ports"] == list(EXPECTED_DNS_PORTS)
     assert egress[1]["to"] == [{"ipBlock": {"cidr": "10.0.0.0/8"}}]
 
     expected_config = {
@@ -535,7 +574,6 @@ def test_chart_renders_internal_model_storage_and_secure_kserve_wiring() -> None
     service = by_kind_name[("Service", "telco-model-storage")]
     deployment = by_kind_name[("Deployment", "telco-model-storage")]
     config_map = by_kind_name[("ConfigMap", "telco-model-storage-config")]
-    reconciler_job = by_kind_name[("Job", "telco-model-storage-reconciler")]
     bootstrap_job = by_kind_name[("Job", "telco-model-storage-bootstrap")]
 
     assert service["spec"]["ports"][0] == {
@@ -551,26 +589,8 @@ def test_chart_renders_internal_model_storage_and_secure_kserve_wiring() -> None
     assert ("Ingress", "telco-model-storage-api") not in by_kind_name
     assert ("Secret", "telco-model-storage-credentials") not in by_kind_name
     assert ("Secret", "telco-model-storage") not in by_kind_name
-
-    reconciler_container = reconciler_job["spec"]["template"]["spec"]["containers"][0]
-    reconciler_env = {item["name"]: item["value"] for item in reconciler_container["env"]}
-    assert reconciler_env["MODEL_STORAGE_CREDENTIALS_SECRET"] == "telco-model-storage-credentials"
-    assert reconciler_env["MODEL_STORAGE_SECRET"] == "telco-model-storage"
-    assert reconciler_env["S3_ENDPOINT"] == "http://telco-model-storage:7480"
-    assert reconciler_env["AWS_REGION"] == "us-east-1"
-
-    reconciler_script = by_kind_name[("ConfigMap", "telco-model-storage-reconciler")][
-        "data"
-    ]["reconcile.sh"]
-    for key in (
-        "AWS_ACCESS_KEY_ID",
-        "AWS_SECRET_ACCESS_KEY",
-        "S3_ENDPOINT",
-        "AWS_REGION",
-        "S3_USE_HTTPS",
-        "S3_VERIFY_SSL",
-    ):
-        assert f"--from-literal={key}=" in reconciler_script
+    assert ("Job", "telco-model-storage-reconciler") not in by_kind_name
+    assert ("ConfigMap", "telco-model-storage-reconciler") not in by_kind_name
 
     expected_storage_egress = {
         "to": [{"podSelector": {"matchLabels": {"app": "telco-model-storage"}}}],
@@ -607,14 +627,13 @@ def test_chart_renders_internal_model_storage_and_secure_kserve_wiring() -> None
     assert "s3api get-object" in bootstrap_script
     assert "s3api head-object" in bootstrap_script
 
-    for script in (reconciler_script, bootstrap_script):
-        syntax_check = subprocess.run(
-            ["bash", "-n"],
-            input=script,
-            capture_output=True,
-            text=True,
-        )
-        assert syntax_check.returncode == 0, syntax_check.stderr
+    syntax_check = subprocess.run(
+        ["bash", "-n"],
+        input=bootstrap_script,
+        capture_output=True,
+        text=True,
+    )
+    assert syntax_check.returncode == 0, syntax_check.stderr
 
 
 def test_model_storage_requires_verified_release_artifact_manifest() -> None:
@@ -650,13 +669,20 @@ def test_chart_renders_training_mode_with_versioned_artifacts() -> None:
     }
 
     assert ("Job", "telco-model-storage-bootstrap") not in by_kind_name
+    assert ("Job", "telco-model-storage-reconciler") not in by_kind_name
     training_job = by_kind_name[("Job", "telco-telco-model-training")]
     training_policy = by_kind_name[("NetworkPolicy", "telco-telco-model-training")]
+    assert training_policy["spec"]["egress"][0]["ports"] == list(EXPECTED_DNS_PORTS)
     container = training_job["spec"]["template"]["spec"]["containers"][0]
     environment = {item["name"]: item["value"] for item in container["env"]}
     assert environment["MODEL_STORAGE_BUCKET"] == "telco-models"
     assert environment["TELCO_EXPECTED_S3_ENDPOINT"] == "http://telco-model-storage:7480"
-    assert container["envFrom"] == [{"secretRef": {"name": "telco-model-storage"}}]
+    assert environment["S3_ENDPOINT"] == "http://telco-model-storage:7480"
+    assert environment["AWS_REGION"] == "us-east-1"
+    assert environment["S3_VERIFY_SSL"] == "false"
+    assert environment["S3_USE_HTTPS"] == "false"
+    assert environment["HF_HOME"] == "/tmp/huggingface"
+    assert container["envFrom"] == [{"secretRef": {"name": "telco-model-storage-credentials"}}]
 
     expected_uris = {
         "churn": "s3://telco-models/trained/churn/1/lightgbm-model.txt",

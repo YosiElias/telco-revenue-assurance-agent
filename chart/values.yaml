@@ -1,6 +1,27 @@
 pgvector:
   fullnameOverride: telco-pgvector
   nameOverride: telco-pgvector
+  env:
+    - name: POSTGRES_USER
+      valueFrom:
+        secretKeyRef:
+          name: telco-pgvector
+          key: user
+    - name: POSTGRES_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: telco-pgvector
+          key: password
+    - name: POSTGRES_PORT
+      valueFrom:
+        secretKeyRef:
+          name: telco-pgvector
+          key: port
+    - name: POSTGRES_DBNAME
+      valueFrom:
+        secretKeyRef:
+          name: telco-pgvector
+          key: dbname
   secret:
     create: true
     user: telco
@@ -44,10 +65,10 @@ modelStorage:
     resources:
       requests:
         cpu: 50m
-        memory: 64Mi
+        memory: 128Mi
       limits:
         cpu: 200m
-        memory: 256Mi
+        memory: 512Mi
   bootstrap:
     image: public.ecr.aws/aws-cli/aws-cli:2.27.49
     imagePullPolicy: IfNotPresent
@@ -305,7 +326,7 @@ ogx-ai:
     llama-3-1-8b-instruct:
       id: meta-llama/Llama-3.1-8B-Instruct
       enabled: true
-      apiToken: "${env.OGX_REMOTE_LLM_API_TOKEN:=}"
+      apiToken: "$OGX_REMOTE_LLM_API_TOKEN"
   resources:
     requests:
       cpu: 500m

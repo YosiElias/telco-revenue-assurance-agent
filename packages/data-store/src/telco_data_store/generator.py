@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import random
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -12,8 +12,8 @@ from statistics import fmean
 from telco_data_store.sources import RawSourceRow, SourceRecord, field_value
 
 CHURN_CUSTOMER_FIELDS = ("customer_id", "customerid")
-CHURN_PLAN_FIELDS = ("plan_type", "plantype", "plan")
 RAFM_PLAN_FIELDS = ("plan_type", "plantype", "plan")
+RAFM_MOBILE_WALLET_FIELDS = ("mobile_wallet_use", "mobilewallet_use", "mobilewalletuse")
 
 
 @dataclass(frozen=True)
@@ -119,14 +119,13 @@ def empirical_value(
 
 def _churn_repaired_rows(
     rows: Sequence[RawSourceRow], random_state: random.Random
-) -> Iterator[tuple[SourceRecord, str, datetime, Decimal, bool, str]]:
+) -> Iterator[tuple[SourceRecord, str, datetime, Decimal, bool]]:
     customer_ids = [field_value(row.data, *CHURN_CUSTOMER_FIELDS) for row in rows]
     cycle_starts = [
         field_value(row.data, "billing_cycle_start", "billingcyclestart") for row in rows
     ]
     bill_amounts = [field_value(row.data, "total_bill_amount", "totalbillamount") for row in rows]
     churn_values = [field_value(row.data, "has_churned", "haschurned", "churn") for row in rows]
-    plan_types = [field_value(row.data, *CHURN_PLAN_FIELDS) for row in rows]
     for index, row in enumerate(rows):
         record = SourceRecord(row)
         customer_id = customer_ids[index] or empirical_value(
@@ -141,14 +140,12 @@ def _churn_repaired_rows(
         has_churned = churn_values[index] or empirical_value(
             churn_values, "has_churned", random_state
         )
-        plan_type = plan_types[index] or empirical_value(plan_types, "plan_type", random_state)
         yield (
             record,
             customer_id,
             parse_datetime(cycle_start),
             Decimal(bill_amount),
             parse_bool(has_churned),
-            plan_type,
         )
 
 
@@ -183,7 +180,7 @@ def _rafm_observed(rows: Iterable[RawSourceRow]) -> dict[str, list[str | None]]:
         "data_usage": ("data_usage", "datausage"),
         "sms_count": ("sms_count", "smscount"),
         "roaming_indicator": ("roaming_indicator", "roamingindicator"),
-        "mobile_wallet_use": ("mobile_wallet_use", "mobilewalletuse"),
+        "mobile_wallet_use": RAFM_MOBILE_WALLET_FIELDS,
         "plan_type": RAFM_PLAN_FIELDS,
         "cost": ("cost",),
         "cellular_location_distance": ("cellular_location_distance", "cellularlocationdistance"),
@@ -193,8 +190,9 @@ def _rafm_observed(rows: Iterable[RawSourceRow]) -> dict[str, list[str | None]]:
         "avg_cost": ("avg_cost", "average_cost", "avgcost"),
         "fraud": ("fraud",),
     }
+    row_list = list(rows)
     return {
-        field: [field_value(row.data, *aliases) for row in rows]
+        field: [field_value(row.data, *aliases) for row in row_list]
         for field, aliases in required.items()
     }
 
@@ -209,7 +207,7 @@ def _rafm_repaired_rows(
         "data_usage": ("data_usage", "datausage"),
         "sms_count": ("sms_count", "smscount"),
         "roaming_indicator": ("roaming_indicator", "roamingindicator"),
-        "mobile_wallet_use": ("mobile_wallet_use", "mobilewalletuse"),
+        "mobile_wallet_use": RAFM_MOBILE_WALLET_FIELDS,
         "plan_type": RAFM_PLAN_FIELDS,
         "cost": ("cost",),
         "cellular_location_distance": ("cellular_location_distance", "cellularlocationdistance"),
@@ -305,13 +303,14 @@ def generate_customers(
     qoe_rows: Iterable[RawSourceRow],
     random_seed: int = 42,
     qoe_churn_coupling: float = 0.75,
+    *,
+    customer_plan_types: Mapping[str, str],
 ) -> tuple[list[CustomerRecord], list[BillingRecord], list[QoeRecord]]:
     random_state = random.Random(random_seed)
     churn_row_list = list(churn_rows)
     qoe_row_list = list(qoe_rows)
     billing_records: list[BillingRecord] = []
-    plan_types: dict[str, str] = {}
-    for record, customer_id, cycle_start, amount, churned, plan_type in _churn_repaired_rows(
+    for record, customer_id, cycle_start, amount, churned in _churn_repaired_rows(
         churn_row_list, random_state
     ):
         billing_records.append(
@@ -324,7 +323,6 @@ def generate_customers(
                 source_payload=record.row.data,
             )
         )
-        plan_types.setdefault(customer_id, plan_type)
     if not billing_records:
         raise SeedGenerationError("churn source is empty")
     qoe_records = list(_qoe_repaired_rows(qoe_row_list, random_state))
@@ -358,7 +356,7 @@ def generate_customers(
                 region=region,
                 season=season,
                 weather=weather,
-                plan_type=plan_types[customer_id],
+                plan_type=customer_plan_types[customer_id],
                 latest_billing_cycle_start=latest.billing_cycle_start,
                 latest_total_bill_amount=latest.total_bill_amount,
                 latest_has_churned=latest.has_churned,

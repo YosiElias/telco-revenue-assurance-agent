@@ -87,7 +87,7 @@ async def test_postgres_seed_and_fetch() -> None:
                 )
             )
             await connection.execute(text("DELETE FROM alembic_version"))
-            await connection.execute(text("INSERT INTO alembic_version VALUES ('0001')"))
+            await connection.execute(text("INSERT INTO alembic_version VALUES ('0002')"))
 
         settings = fixture_seed_settings(
             DATABASE_URL,

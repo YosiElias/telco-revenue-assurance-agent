@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from telco_data_store.generator import generate_customers, iter_transactions
+from telco_data_store.generator import (
+    _rafm_observed,
+    generate_customers,
+    iter_transactions,
+    iter_transactions_from_factory,
+)
 from telco_data_store.sources import iter_local_csv
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -14,6 +19,7 @@ def _store(coupling: float):
         iter_local_csv(FIXTURES / "qoe.csv"),
         random_seed=42,
         qoe_churn_coupling=coupling,
+        customer_plan_types={"C1": "prepaid", "C2": "postpaid"},
     )
     transactions = list(
         iter_transactions(iter_local_csv(FIXTURES / "rafm.csv"), customers, random_seed=42)
@@ -62,9 +68,17 @@ def test_coupling_changes_assignment_without_changing_labels() -> None:
     assert coupled_by_id["C2"].latest_has_churned == uniform_by_id["C2"].latest_has_churned
 
 
-def test_transactions_are_plan_consistent_and_stably_identified() -> None:
+def test_upstream_rafm_transactions_are_plan_consistent_and_stably_identified() -> None:
     customers, _, _, transactions = _store(coupling=1)
     customer_plans = {customer.customer_id: customer.plan_type for customer in customers}
+    assert all("Plan_Type" not in customer.source_payload for customer in customers)
+    assert set(customer_plans.values()) == {"prepaid", "postpaid"}
+    assert [transaction.mobile_wallet_use for transaction in transactions] == [
+        False,
+        True,
+        True,
+        False,
+    ]
     assert len(transactions) == 4
     assert [transaction.transaction_id for transaction in transactions] == [
         "rafm-000000001",
@@ -75,3 +89,41 @@ def test_transactions_are_plan_consistent_and_stably_identified() -> None:
     for transaction in transactions:
         assert transaction.plan_type == customer_plans[transaction.customer_id]
     assert {transaction.customer_id for transaction in transactions} == {"C1", "C2"}
+
+
+def test_rafm_factory_observes_all_required_fields_from_one_shot_iterators() -> None:
+    rows = list(iter_local_csv(FIXTURES / "rafm.csv"))
+
+    def one_shot_factory():
+        return iter(rows)
+
+    observed = _rafm_observed(one_shot_factory())
+    required_fields = {
+        "call_duration",
+        "data_usage",
+        "sms_count",
+        "roaming_indicator",
+        "mobile_wallet_use",
+        "plan_type",
+        "cost",
+        "cellular_location_distance",
+        "personal_pin_used",
+        "avg_call_duration",
+        "avg_data_usage",
+        "avg_cost",
+        "fraud",
+    }
+    assert set(observed) == required_fields
+    assert all(
+        any(value is not None and value.strip() for value in values) for values in observed.values()
+    )
+    assert observed["mobile_wallet_use"] == ["false", "true", "true", "false"]
+
+    customers, _, _, _ = _store(coupling=1)
+    transactions = list(iter_transactions_from_factory(one_shot_factory, customers, random_seed=42))
+    assert [transaction.mobile_wallet_use for transaction in transactions] == [
+        False,
+        True,
+        True,
+        False,
+    ]
