@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import subprocess
 from pathlib import Path
 
@@ -282,6 +283,16 @@ def test_chart_renders_authenticated_app_topology() -> None:
     api_network_policy = by_kind_name[("NetworkPolicy", "telco-telco-api")]
 
     assert route["spec"]["to"]["name"] == frontend_service["metadata"]["name"]
+    redirect_reference = json.loads(
+        service_account["metadata"]["annotations"][
+            "serviceaccounts.openshift.io/oauth-redirectreference.primary"
+        ]
+    )
+    assert redirect_reference == {
+        "kind": "OAuthRedirectReference",
+        "apiVersion": "v1",
+        "reference": {"kind": "Route", "name": route["metadata"]["name"]},
+    }
     assert route["spec"]["port"]["targetPort"] == "http"
     assert frontend_service["spec"]["ports"][0]["targetPort"] == "oauth-proxy"
     assert backend_service["spec"]["ports"][0]["port"] == 8000
@@ -421,7 +432,7 @@ def test_chart_renders_scoped_fraud_kserve_service() -> None:
         "TELCO_CHURN_CACHE_TTL_SECONDS": "300",
         "TELCO_CHURN_TIMEOUT_SECONDS": "10",
         "TELCO_FRAUD_MODEL_ID": "telco-fraud-sklearn",
-        "TELCO_FRAUD_MODEL_VERSION": "1",
+        "TELCO_FRAUD_MODEL_VERSION": "2",
         "TELCO_FRAUD_ENDPOINT": (
             "http://telco-telco-fraud-predictor.telco-agent.svc.cluster.local"
             "/v2/models/telco-telco-fraud/infer"
@@ -686,7 +697,7 @@ def test_chart_renders_training_mode_with_versioned_artifacts() -> None:
 
     expected_uris = {
         "churn": "s3://telco-models/trained/churn/1/lightgbm-model.txt",
-        "fraud": "s3://telco-models/trained/fraud/1/balanced-random-forest.onnx",
+        "fraud": "s3://telco-models/trained/fraud/2/balanced-random-forest.onnx",
         "qoe": "s3://telco-models/trained/qoe/1/starlink-model.onnx",
     }
     for model, uri in expected_uris.items():

@@ -89,7 +89,7 @@ modelStorage:
       fraud:
         source: ""
         key: fraud/balanced-random-forest.onnx
-        version: "1"
+        version: "2"
         sha256: ""
       qoe:
         source: ""
@@ -219,7 +219,7 @@ fraud:
   enabled: true
   model:
     id: telco-fraud-sklearn
-    version: "1"
+    version: "2"
     format: onnx
     runtime: kserve-mlserver
     protocolVersion: v2

@@ -5,10 +5,16 @@ from pathlib import Path
 
 import numpy as np
 from botocore.exceptions import ClientError
+from onnx import load as load_onnx
 
 from telco_data_store.settings import DatasetSource
 from telco_model_training.artifacts import ArtifactResult
-from telco_model_training.data import SplitDataset, load_churn_dataset, split_dataset
+from telco_model_training.data import (
+    SplitDataset,
+    load_churn_dataset,
+    load_fraud_dataset,
+    split_dataset,
+)
 from telco_model_training.models import train_fraud
 from telco_model_training.publisher import ArtifactPublicationError, S3ArtifactPublisher
 from telco_model_training.settings import (
@@ -153,6 +159,43 @@ def test_fraud_onnx_validation_compares_full_test_batch(tmp_path: Path) -> None:
     assert artifact.path == tmp_path / "fraud-balanced-random-forest.onnx"
 
 
+def test_fraud_onnx_serialization_is_deterministic(tmp_path: Path) -> None:
+    split = split_dataset(
+        load_fraud_dataset(_source("rafm.csv")), test_size=0.2, random_state=42
+    )
+    config = FraudTrainingConfig(
+        n_estimators=3,
+        max_depth=2,
+        min_samples_split=2,
+        min_samples_leaf=1,
+    )
+    first_output = tmp_path / "first"
+    second_output = tmp_path / "second"
+    first_output.mkdir()
+    second_output.mkdir()
+
+    first = train_fraud(
+        split,
+        output_dir=first_output,
+        config=config,
+        key_prefix="trained",
+    )
+    second = train_fraud(
+        split,
+        output_dir=second_output,
+        config=config,
+        key_prefix="trained",
+    )
+    first_model = load_onnx(first.path)
+    second_model = load_onnx(second.path)
+
+    assert first.path.read_bytes() == second.path.read_bytes()
+    assert first.checksum == second.checksum
+    assert first.manifest == second.manifest
+    assert first_model.graph.name == "telco-fraud-sklearn-1"
+    assert second_model.graph.name == "telco-fraud-sklearn-1"
+
+
 class _BytesBody:
     def __init__(self, body: bytes):
         self.body = body
@@ -230,6 +273,48 @@ def test_publisher_is_immutable_and_verifies_identical_artifacts(tmp_path: Path)
         assert "refusing to overwrite different provenance" in str(error)
     else:
         raise AssertionError("publisher accepted conflicting provenance")
+
+
+def test_publisher_verifies_freshly_retrained_deterministic_artifact(
+    tmp_path: Path,
+) -> None:
+    split = split_dataset(
+        load_fraud_dataset(_source("rafm.csv")), test_size=0.2, random_state=42
+    )
+    config = FraudTrainingConfig(
+        n_estimators=3,
+        max_depth=2,
+        min_samples_split=2,
+        min_samples_leaf=1,
+    )
+    first_output = tmp_path / "first"
+    second_output = tmp_path / "second"
+    first_output.mkdir()
+    second_output.mkdir()
+    first = train_fraud(
+        split,
+        output_dir=first_output,
+        config=config,
+        key_prefix="trained",
+    )
+    second = train_fraud(
+        split,
+        output_dir=second_output,
+        config=config,
+        key_prefix="trained",
+    )
+    publisher = S3ArtifactPublisher(
+        PublicationSettings(
+            bucket="telco-models",
+            endpoint="http://telco-model-storage:7480",
+            expected_endpoint="http://telco-model-storage:7480",
+            wait_seconds=0,
+        )
+    )
+    publisher.client = FakeS3Client()
+
+    assert publisher.publish(first) == "published"
+    assert publisher.publish(second) == "verified"
 
 
 def test_publication_rejects_external_storage() -> None:

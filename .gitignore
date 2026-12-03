@@ -6,7 +6,6 @@ coverage/
 .ruff_cache/
 .venv/
 node_modules/
-.artifacts/
 __pycache__/
 *.egg-info/
 dist/

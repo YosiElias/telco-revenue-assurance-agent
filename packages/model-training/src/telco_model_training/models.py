@@ -248,6 +248,7 @@ def train_fraud(
     artifact_path = output_dir / "fraud-balanced-random-forest.onnx"
     onnx_model = convert_sklearn(
         model,
+        name=f"{config.model_id}-{config.model_version}",
         initial_types=[("INPUTS", FloatTensorType([None, len(split.feature_names)]))],
         options={BalancedRandomForestClassifier: {"zipmap": False}},
     )
