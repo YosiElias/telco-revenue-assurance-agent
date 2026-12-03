@@ -133,7 +133,17 @@ const dashboardStyles = `
   .ra-message-text, .ra-message-pending { margin: 0; padding: 9px 11px; border-radius: 11px 11px 11px 3px; background: #f1f5f9; color: #3d536d; font-size: 11px; line-height: 1.55; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
   .ra-message-user .ra-message-text { border-radius: 11px 11px 3px 11px; background: #e9f3fc; color: #2b4a6b; }
   .ra-message-pending { display: flex; align-items: center; gap: 8px; color: #627892; }
+  .ra-message-pending-copy { display: grid; min-width: 0; gap: 3px; }
+  .ra-message-tool-live { color: #47849f; font-size: 10px; font-weight: 650; }
   .ra-pulse { width: 7px; height: 7px; border-radius: 50%; background: #3187bf; animation: ra-pulse 1.1s ease-in-out infinite; }
+  .ra-tool-trace { display: grid; gap: 5px; }
+  .ra-tool-trace-button { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; width: fit-content; padding: 4px 8px; border: 1px solid #dbe7f2; border-radius: 8px; background: #fff; color: #4e6783; cursor: pointer; font-size: 9px; font-weight: 700; }
+  .ra-tool-trace-button:hover { border-color: #bed7ea; background: #f7fbfe; }
+  .ra-tool-trace-list { display: grid; gap: 4px; margin: 0; padding: 6px 8px; border: 1px solid #e3ecf5; border-radius: 8px; background: #f8fbfd; list-style: none; }
+  .ra-tool-trace-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #4f6680; font-size: 9px; }
+  .ra-tool-trace-list li span:first-child { font-weight: 700; overflow-wrap: anywhere; }
+  .ra-tool-trace-list li span:last-child { color: #7b8ea3; }
+  .ra-tool-trace-empty { padding: 5px 8px; border: 1px solid #e3ecf5; border-radius: 8px; background: #f8fbfd; color: #7b8ea3; font-size: 9px; }
   .ra-message-error { display: grid; gap: 5px; padding: 9px 11px; border: 1px solid #f1d2cf; border-radius: 11px 11px 11px 3px; background: #fff6f5; color: #88413c; font-size: 10px; line-height: 1.5; text-align: left; }
   .ra-message-error strong { font-size: 9px; letter-spacing: .04em; }
   .ra-chat-form { padding-top: 12px; border-top: 1px solid #edf1f5; }

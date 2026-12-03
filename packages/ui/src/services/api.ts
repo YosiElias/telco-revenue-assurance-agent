@@ -8,8 +8,12 @@ export type ScoringRunAccepted =
   paths['/scoring-runs']['post']['responses'][202]['content']['application/json'];
 export type RunMetrics = paths['/metrics']['get']['responses'][200]['content']['application/json'];
 export type ChatMessageRequest = components['schemas']['ChatMessageRequest'];
-export type ChatMessageResponse =
+type ChatMessageResponseBase =
   paths['/chat/sessions/{session_id}/messages']['post']['responses'][200]['content']['application/json'];
+export type ChatMessageResponse = Omit<ChatMessageResponseBase, 'tool_calls'> & {
+  tool_calls: ChatToolCall[];
+};
+export type ChatToolCall = components['schemas']['ChatToolCall'];
 type ErrorEnvelope = components['schemas']['ErrorEnvelope'];
 
 const dateTimeSchema = z.string().datetime({ offset: true });
@@ -72,30 +76,55 @@ const runMetricsSchema: z.ZodType<RunMetrics> = z.object({
   }),
 });
 
-const chatMessageResponseSchema: z.ZodType<ChatMessageResponse> = z.object({
+const chatMessageResponseSchema = z.object({
   session_id: z.string().uuid(),
   request_id: z.string().uuid(),
   response_id: z.string(),
   assistant_message: z.string(),
+  tool_calls: z.array(
+    z.object({
+      server_label: z.string(),
+      name: z.string(),
+      status: z.string(),
+    }),
+  ),
   created_at: dateTimeSchema,
 });
 
-const errorEnvelopeSchema: z.ZodType<ErrorEnvelope> = z.object({
-  error: z.object({
-    code: z.string(),
-    message: z.string(),
-    request_id: z.string(),
-    retryable: z.boolean(),
-    details: z.array(
-      z.object({
-        field: z.string().nullable(),
-        reason: z.string(),
-        limit: z.number().int().nullable(),
-        current_run_id: z.string().uuid().nullable(),
-      }),
-    ),
-  }),
+const errorSchema = z.object({
+  code: z.string(),
+  message: z.string(),
+  request_id: z.string(),
+  retryable: z.boolean(),
+  details: z.array(
+    z.object({
+      field: z.string().nullable(),
+      reason: z.string(),
+      limit: z.number().int().nullable(),
+      current_run_id: z.string().uuid().nullable(),
+    }),
+  ),
 });
+
+const errorEnvelopeSchema = z.object({ error: errorSchema });
+
+const chatStreamEventSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('tool_call'),
+    tool_call: z.object({
+      server_label: z.string(),
+      name: z.string(),
+      status: z.string(),
+    }),
+  }),
+  z.object({
+    type: z.literal('response'),
+    response: chatMessageResponseSchema,
+  }),
+  z.object({ type: z.literal('error'), error: errorSchema }),
+]);
+
+export type ChatStreamEvent = z.infer<typeof chatStreamEventSchema>;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -266,4 +295,121 @@ export function sendChatMessage(
     },
     chatMessageResponseSchema,
   );
+}
+
+export async function sendChatMessageStream(
+  sessionId: string,
+  request: ChatMessageRequest,
+  onToolCall: (toolCall: ChatToolCall) => void,
+): Promise<ChatMessageResponse> {
+  let retryIndex = 0;
+  while (true) {
+    let response: Response;
+    try {
+      response = await fetch(
+        `${apiBaseUrl()}/chat/sessions/${encodeURIComponent(sessionId)}/messages/stream`,
+        {
+          method: 'POST',
+          headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json' },
+          body: JSON.stringify(request),
+          credentials: 'same-origin',
+        },
+      );
+    } catch {
+      throw new ApiError(0, {
+        code: 'NETWORK_ERROR',
+        message: 'The API could not be reached. Check the connection and try again.',
+        request_id: '',
+        retryable: true,
+        details: [],
+      });
+    }
+
+    if (!response.ok) {
+      const error = await toApiError(response);
+      if (response.status !== 503 || retryIndex >= maximumRetries) {
+        throw error;
+      }
+      await pause(retryDelayMs(error, retryIndex));
+      retryIndex += 1;
+      continue;
+    }
+
+    if (response.body === null) {
+      throw new ApiError(response.status, {
+        code: 'INVALID_RESPONSE',
+        message: 'The API returned an unreadable stream.',
+        request_id: '',
+        retryable: false,
+        details: [],
+      });
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (value) {
+        buffer += decoder.decode(value, { stream: true });
+      }
+      if (done) {
+        break;
+      }
+
+      let boundary = buffer.indexOf('\n\n');
+      while (boundary >= 0) {
+        const chunk = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const event = parseServerSentEvent(chunk, response.status);
+        if (event.type === 'tool_call') {
+          onToolCall(event.tool_call);
+        } else if (event.type === 'response') {
+          return event.response;
+        } else {
+          throw new ApiError(response.status, event.error);
+        }
+        boundary = buffer.indexOf('\n\n');
+      }
+    }
+
+    throw new ApiError(response.status, {
+      code: 'INVALID_RESPONSE',
+      message: 'The API stream ended without a response.',
+      request_id: '',
+      retryable: false,
+      details: [],
+    });
+  }
+}
+
+function parseServerSentEvent(chunk: string, status: number): ChatStreamEvent {
+  const data = chunk
+    .split('\n')
+    .filter((line) => line.startsWith('data:'))
+    .map((line) => line.slice(5).trim())
+    .join('\n');
+  let payload: unknown;
+  try {
+    payload = JSON.parse(data);
+  } catch {
+    throw new ApiError(status, {
+      code: 'INVALID_RESPONSE',
+      message: 'The API returned an invalid stream event.',
+      request_id: '',
+      retryable: false,
+      details: [],
+    });
+  }
+  const parsed = chatStreamEventSchema.safeParse(payload);
+  if (!parsed.success) {
+    throw new ApiError(status, {
+      code: 'INVALID_RESPONSE',
+      message: 'The API returned a stream event that did not match its contract.',
+      request_id: '',
+      retryable: false,
+      details: [],
+    });
+  }
+  return parsed.data;
 }

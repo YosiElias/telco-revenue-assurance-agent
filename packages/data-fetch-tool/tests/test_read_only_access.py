@@ -9,7 +9,7 @@ from typing import cast
 
 import pytest
 from data_fetch_tool.repository import DatabaseDataFetchClient
-from data_fetch_tool.schemas import FetchCustomerDataInput
+from data_fetch_tool.schemas import FetchCustomerDataInput, RegionChurnSummaryInput
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine import Dialect
 from sqlalchemy.exc import SQLAlchemyError
@@ -151,6 +151,36 @@ async def test_query_is_read_only_bound_and_returns_only_requested_entity_ids() 
     )
     assert [record.record_id for record in output.records] == ["customer-1"]
     assert all(record.entity == "customers" for record in output.records)
+
+
+@pytest.mark.asyncio
+async def test_region_churn_summary_reads_labeled_aggregates() -> None:
+    factory = SessionFactoryStub(
+        [
+            {
+                "class_id": 1,
+                "customer_count": 2,
+                "dollar_weight_sum": 125.5,
+                "customer_id": "customer-1",
+                "dollar_weight": 75.25,
+            }
+        ],
+        session_count=1,
+    )
+    output = await _client(factory).summarize_region_churn(
+        RegionChurnSummaryInput(
+            region_id="region-12-35",
+            scoring_run_id="e1462aa5-5f14-4e6d-80cc-aa145b5d44bf",
+        )
+    )
+
+    assert output.customer_count == 2
+    assert output.class_counts[0].model_dump() == {
+        "class_id": 1,
+        "customer_count": 2,
+        "dollar_weight_sum": 125.5,
+    }
+    assert output.total_dollar_weight == 125.5
 
 
 @pytest.mark.asyncio

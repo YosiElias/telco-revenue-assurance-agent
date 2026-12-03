@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Mapping
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -103,6 +104,28 @@ class HttpClient:
                 delay = retry_after
             await asyncio.sleep(delay)
             attempt += 1
+
+    def stream(
+        self,
+        method: str,
+        url: str | httpx.URL,
+        *,
+        timeout_seconds: float | None = None,
+        headers: Mapping[str, str] | None = None,
+        json: object | None = None,
+    ) -> AbstractAsyncContextManager[httpx.Response]:
+        """Return an async streaming response context manager without retries."""
+
+        timeout = self._timeout_seconds if timeout_seconds is None else timeout_seconds
+        if not isfinite(timeout) or timeout <= 0:
+            raise ValueError("timeout_seconds must be finite and greater than zero.")
+        return self._client.stream(
+            method,
+            url,
+            headers=headers,
+            json=json,
+            timeout=timeout,
+        )
 
     async def aclose(self) -> None:
         """Close the underlying client when this instance created it."""

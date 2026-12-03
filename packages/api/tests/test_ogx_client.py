@@ -75,6 +75,24 @@ def _response_body(session_id: UUID, previous_response_id: str | None = None) ->
     }
 
 
+def test_instructions_define_sequential_region_churn_tool_arguments() -> None:
+    assert "Call dependent tools sequentially" in OGX_CHAT_INSTRUCTIONS
+    assert "do not wrap it in a parameters object" in OGX_CHAT_INSTRUCTIONS
+    assert "field, operator, and value" in OGX_CHAT_INSTRUCTIONS
+    assert "predictions do not support region_id" in OGX_CHAT_INSTRUCTIONS
+    assert "at most 10 rows per page" in OGX_CHAT_INSTRUCTIONS
+    assert "at most 10 IDs per call" in OGX_CHAT_INSTRUCTIONS
+    assert "filter the prediction or transaction customer_id with the in operator" in (
+        OGX_CHAT_INSTRUCTIONS
+    )
+    assert "reserve ids for the selected entity's own record IDs" in OGX_CHAT_INSTRUCTIONS
+    assert "call summarize_region_churn" in OGX_CHAT_INSTRUCTIONS
+    assert "exact region_id" in OGX_CHAT_INSTRUCTIONS
+    assert "Without a selected run, first fetch customers with an exact region_id filter" in (
+        OGX_CHAT_INSTRUCTIONS
+    )
+
+
 async def _send_body(session_id: UUID, body: dict[str, object]) -> OgxReply:
     def handler(request: httpx.Request) -> httpx.Response:
         del request
@@ -315,6 +333,60 @@ async def test_selected_run_is_added_to_server_instructions_without_changing_too
     )
     assert "overrides any earlier run selection" in payload["instructions"]
     assert payload["tool_choice"] == "auto"
+
+
+@pytest.mark.asyncio
+async def test_streaming_response_yields_sanitized_tool_progress_and_final_reply() -> None:
+    session_id = uuid4()
+    final_body = _response_body(session_id)
+    stream = "\n".join(
+        [
+            'data: {"type":"response.output_item.added","item":{'
+            '"id":"mc_stream","type":"mcp_call","server_label":"data-fetch-tool",'
+            '"name":"fetch_customer_data","arguments":"","output":null}}',
+            'data: {"type":"response.mcp_call.in_progress","item_id":"mc_stream"}',
+            'data: {"type":"response.mcp_call.completed","item_id":"mc_stream"}',
+            f'data: {{"type":"response.completed","response":{json.dumps(final_body)}}}',
+            "",
+            "",
+        ]
+    )
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            text=stream,
+            headers={"Content-Type": "text/event-stream"},
+        )
+
+    raw_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    client = OgxResponsesClient(_settings(), HttpClient(client=raw_client))
+    try:
+        events = [
+            event
+            async for event in client.create_response_stream(
+                session_id, "Which customers need attention?"
+            )
+        ]
+    finally:
+        await raw_client.aclose()
+
+    assert json.loads(requests[0].content)["stream"] is True
+    assert [event.tool_call.status for event in events if event.tool_call is not None] == [
+        "in_progress",
+        "in_progress",
+        "completed",
+    ]
+    assert [event.tool_call.name for event in events if event.tool_call is not None] == [
+        "fetch_customer_data",
+        "fetch_customer_data",
+        "fetch_customer_data",
+    ]
+    final_event = events[-1]
+    assert final_event.reply is not None
+    assert final_event.reply.text == "First line.\nSecond line."
 
 
 @pytest.mark.parametrize(

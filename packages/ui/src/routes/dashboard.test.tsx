@@ -54,6 +54,13 @@ const chatResponse = {
   request_id: 'f28fb20a-03b3-4d71-8a5a-6a29ab5cf93c',
   response_id: 'resp_01J8Z2N5M9K7',
   assistant_message: 'Class 1 contains the greatest customer dollar weight in this run.',
+  tool_calls: [
+    {
+      server_label: 'data-fetch-tool',
+      name: 'summarize_region_churn',
+      status: 'completed',
+    },
+  ],
   created_at: '2026-10-21T11:10:00Z',
 } satisfies components['schemas']['ChatMessageResponse'];
 
@@ -61,6 +68,33 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function serverSentEventResponse(event: unknown): Response {
+  return new Response(`data: ${JSON.stringify(event)}\n\n`, {
+    status: 200,
+    headers: { 'Content-Type': 'text/event-stream' },
+  });
+}
+
+function delayedServerSentEventResponse(
+  firstEvent: unknown,
+  finalEvent: unknown,
+  delayMilliseconds: number,
+): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> {
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify(firstEvent)}\n\n`));
+      await new Promise((resolve) => window.setTimeout(resolve, delayMilliseconds));
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify(finalEvent)}\n\n`));
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { 'Content-Type': 'text/event-stream' },
   });
 }
 
@@ -175,8 +209,47 @@ describe('revenue assurance dashboard', () => {
     expect(JSON.parse(String(chatCall?.[1]?.body))).toMatchObject({
       selected_run_id: runId,
     });
-    chatRequest.resolve(jsonResponse(chatResponse));
+    chatRequest.resolve(serverSentEventResponse({ type: 'response', response: chatResponse }));
     expect(await screen.findByText(chatResponse.assistant_message)).toBeTruthy();
+  });
+
+  it('shows the active tool and an expandable final tool trace', async () => {
+    const chatRequest = deferred<Response>();
+    const fetchMock = installApiMock(() => chatRequest.promise);
+    renderDashboard();
+
+    const input = await screen.findByRole('textbox', { name: 'Ask the revenue assurance agent' });
+    fireEvent.change(input, {
+      target: { value: 'Summarize churn for region-07-21.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send question' }));
+    chatRequest.resolve(
+      delayedServerSentEventResponse(
+        {
+          type: 'tool_call',
+          tool_call: {
+            server_label: 'data-fetch-tool',
+            name: 'summarize_region_churn',
+            status: 'in_progress',
+          },
+        },
+        { type: 'response', response: chatResponse },
+        30,
+      ),
+    );
+
+    expect(await screen.findByText('Calling summarize_region_churn…')).toBeTruthy();
+    expect(await screen.findByText(chatResponse.assistant_message)).toBeTruthy();
+    const toolsButton = screen.getByRole('button', { name: /Tools used \(1\)/ });
+    fireEvent.click(toolsButton);
+    expect(screen.getByText('summarize_region_churn')).toBeTruthy();
+    const toolTrace = toolsButton.parentElement;
+    expect(toolTrace).not.toBeNull();
+    expect(within(toolTrace as HTMLElement).getByText('completed')).toBeTruthy();
+    expect(toolsButton.getAttribute('aria-expanded')).toBe('true');
+    expect(
+      fetchMock.mock.calls.some(([request]) => String(request).includes('/messages/stream')),
+    ).toBe(true);
   });
 
   it('replays a transient chat failure with the same request ID and message', async () => {
@@ -200,7 +273,7 @@ describe('revenue assurance dashboard', () => {
           },
         );
       }
-      return jsonResponse(chatResponse);
+      return serverSentEventResponse({ type: 'response', response: chatResponse });
     });
     renderDashboard();
 

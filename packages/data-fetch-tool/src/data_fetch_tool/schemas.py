@@ -1,6 +1,7 @@
 """Typed input and output models for the frozen data-fetch MCP contract."""
 
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import Field, model_validator
 
@@ -74,6 +75,10 @@ _AliasInput = Annotated[
     Field(
         min_length=1,
         max_length=32,
+        description=(
+            "Public field alias. Valid aliases depend on entity; region_id is valid for "
+            "customers and qoe_samples."
+        ),
         json_schema_extra={"enum": list(FIELD_ALIAS_VALUES)},
     ),
 ]
@@ -86,9 +91,12 @@ class FilterInput(CommonModel):
     field: _AliasInput
     operator: Annotated[
         str,
-        Field(json_schema_extra={"enum": ["eq", "in", "gte", "lte"]}),
+        Field(
+            description="Comparison operator; use eq for an exact region_id match.",
+            json_schema_extra={"enum": ["eq", "in", "gte", "lte"]},
+        ),
     ]
-    value: FilterValue
+    value: FilterValue = Field(description="Typed scalar compared with the selected operator.")
 
 
 class SortInput(CommonModel):
@@ -97,7 +105,7 @@ class SortInput(CommonModel):
     field: _AliasInput
     direction: Annotated[
         str,
-        Field(json_schema_extra={"enum": ["asc", "desc"]}),
+        Field(description="Sort direction.", json_schema_extra={"enum": ["asc", "desc"]}),
     ]
 
 
@@ -116,7 +124,11 @@ class FetchCustomerDataInput(CommonModel):
         max_length=19,
         json_schema_extra={"uniqueItems": True},
     )
-    filters: list[FilterInput] | None = Field(default=None, min_length=1, max_length=10)
+    filters: list[FilterInput] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=10,
+    )
     sort: SortInput | None = None
     limit: int = Field(ge=1, le=100)
     cursor: str | None = Field(default=None, max_length=1024)
@@ -147,3 +159,38 @@ class FetchCustomerDataOutput(CommonModel):
 
     records: list[FetchRecord] = Field(max_length=100)
     next_cursor: str | None = Field(max_length=1024)
+
+
+class RegionChurnSummaryInput(CommonModel):
+    """Exact region and run identifiers for a deterministic churn summary."""
+
+    region_id: str = Field(min_length=1, max_length=64)
+    scoring_run_id: UUID
+
+
+class RegionChurnClassCount(CommonModel):
+    """One raw churn class with its customer count and dollar weight."""
+
+    class_id: int
+    customer_count: int = Field(ge=0)
+    dollar_weight_sum: float = Field(ge=0)
+
+
+class RegionChurnCustomer(CommonModel):
+    """One highest-dollar-weight customer in the summarized region."""
+
+    customer_id: str = Field(min_length=1, max_length=200)
+    class_id: int
+    dollar_weight: float = Field(ge=0)
+
+
+class RegionChurnSummaryOutput(CommonModel):
+    """Deterministic joined summary for one region and scoring run."""
+
+    region_id: str = Field(min_length=1, max_length=64)
+    scoring_run_id: UUID
+    model_type: Literal["churn"]
+    customer_count: int = Field(ge=0)
+    class_counts: list[RegionChurnClassCount]
+    total_dollar_weight: float = Field(ge=0)
+    top_customers: list[RegionChurnCustomer] = Field(max_length=3)

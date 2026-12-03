@@ -1,14 +1,15 @@
 openapi: 3.1.0
 info:
   title: OGX Responses API contract
-  version: 1.0.4
+  version: 1.0.5
   description: >-
     Internal synchronous OpenAI-compatible Responses API subset used by the FastAPI
     backend. The backend attaches the deployment-configured MCP endpoints and fixed
     analyst instructions, including the current selected scoring run context, to each
     request; public callers cannot choose tools or URLs.
-    The MCP services expose exactly predict_churn, predict_fraud, predict_qoe, and
-    fetch_customer_data. Public logical-session UUIDs are metadata; durable history
+    The MCP services expose predict_churn, predict_fraud, predict_qoe,
+    fetch_customer_data, and summarize_region_churn. Public logical-session UUIDs
+    are metadata; durable history
     uses stored response ancestry rather than the upstream Conversations API.
 servers:
   - url: /v1
@@ -18,11 +19,12 @@ x-allowlisted-tools:
   - predict_fraud
   - predict_qoe
   - fetch_customer_data
+  - summarize_region_churn
 x-contract-guarantees:
   side_effects: >-
     A completed request stores an OGX response linked to previous_response_id when
     present. The backend selects its logical session's latest completed response
-    under its existing advisory lock. Only the four allowlisted read/prediction
+    under its existing advisory lock. Only the five allowlisted read/prediction
     tools are available; the backend supplies their fixed deployment-configured
     MCP endpoints and public callers cannot alter them.
   errors: >-
@@ -46,7 +48,8 @@ x-contract-guarantees:
     OpenShift AI 3.5 OGX runtime. Revision 1.0.1 corrected response-chain wire drift;
     revision 1.0.2 leaves output-token budgeting to OGX defaults; revision 1.0.3
     attaches the fixed MCP tools and analyst instructions. Revision 1.0.4 documents
-    per-request selected-run instructions and MCP call output items. Public
+    per-request selected-run instructions and MCP call output items; revision 1.0.5
+    permits streaming for sanitized public tool-progress events. Public
     UUID/session/request contracts and database schema are unchanged.
 paths:
   /responses:
@@ -54,7 +57,8 @@ paths:
       operationId: createResponse
       summary: Generate one stored response in a logical session history
       description: >-
-        This internal request disables streaming. The backend adds the configured MCP
+        The backend uses non-streaming JSON for the durable JSON endpoint and streaming
+        SSE for sanitized tool-progress events. It adds the configured MCP
         server references and fixed instructions with the current selected-run context;
         public callers cannot supply tools or server URLs.
       x-side-effects: Stores a response linked to the supplied previous response, when present.
@@ -97,11 +101,15 @@ paths:
               tool_choice: auto
       responses:
         '200':
-          description: Final completed response after any configured MCP tool calls.
+          description: Final completed response or streamed progress events.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResponseObject'
+            text/event-stream:
+              schema:
+                type: string
+              description: OGX streaming events consumed only by the backend.
               example:
                 id: resp_01J8Z2N5M9K7
                 object: response
@@ -189,8 +197,7 @@ components:
           example: true
         stream:
           type: boolean
-          const: false
-          description: Streaming is disabled for the v1 REST request/reply UI.
+          description: False for the JSON endpoint; true for backend-consumed streaming progress.
           example: false
         tools:
           type: array
@@ -364,7 +371,7 @@ components:
           example: data-fetch-tool
         name:
           type: string
-          enum: [predict_churn, predict_fraud, predict_qoe, fetch_customer_data]
+          enum: [predict_churn, predict_fraud, predict_qoe, fetch_customer_data, summarize_region_churn]
           description: Name of one allowlisted MCP tool.
           example: fetch_customer_data
         status:
@@ -413,7 +420,7 @@ components:
             $ref: '#/components/schemas/OpenAIError'
           example:
             error:
-              message: stream must be false.
+              message: request field is unsupported.
               type: invalid_request_error
               param: stream
               code: INVALID_REQUEST

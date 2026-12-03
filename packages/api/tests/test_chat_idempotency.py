@@ -10,15 +10,19 @@ from datetime import UTC, datetime
 from typing import cast
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from api.db.models import ChatRequest
+from api.routes.chat import router as chat_router
 from api.services.chat import ChatMessageResponse, ChatService
 from api.services.ogx_client import (
     OgxReply,
     OgxRequestRejected,
     OgxResponsesClient,
+    OgxStreamEvent,
     OgxToolCall,
 )
+from fastapi import FastAPI
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql import ClauseElement, Select
@@ -179,6 +183,30 @@ class FakeOgxClient:
             return outcome
         return OgxReply("resp_default", "session", "answer")
 
+    async def create_response_stream(
+        self,
+        session_id: UUID,
+        message: str,
+        *,
+        previous_response_id: str | None = None,
+        selected_run_id: UUID | None = None,
+    ) -> AsyncIterator[OgxStreamEvent]:
+        del session_id, message
+        self.previous_response_ids.append(previous_response_id)
+        self.selected_run_ids.append(selected_run_id)
+        self.calls += 1
+        if self.outcomes:
+            outcome = self.outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            reply = outcome
+        else:
+            reply = OgxReply("resp_default", "session", "answer")
+        yield OgxStreamEvent(
+            tool_call=OgxToolCall("data-fetch-tool", "summarize_region_churn", "in_progress")
+        )
+        yield OgxStreamEvent(reply=reply)
+
 
 def _service(
     database: PersistentChatRows,
@@ -309,6 +337,77 @@ async def test_completion_log_correlates_sanitized_tool_trace(
         {"server_label": "prediction-tools", "name": "predict_churn", "status": "completed"},
     ]
     assert "Do not include this question" not in json.dumps(log_payload)
+
+
+@pytest.mark.asyncio
+async def test_stream_yields_live_tool_and_persisted_final_trace() -> None:
+    database = PersistentChatRows()
+    session_id = uuid4()
+    request_id = uuid4()
+    client = FakeOgxClient(
+        [
+            OgxReply(
+                response_id="resp_stream",
+                conversation_id="session",
+                text="Final answer.",
+                tool_calls=(OgxToolCall("data-fetch-tool", "summarize_region_churn", "completed"),),
+                tool_call_count=1,
+            )
+        ]
+    )
+
+    events = [
+        event
+        async for event in _service(database, client).stream_message(
+            session_id, request_id, "Summarize a region"
+        )
+    ]
+
+    assert [event.type for event in events] == ["tool_call", "response"]
+    assert events[0].tool_call is not None
+    assert events[0].tool_call.name == "summarize_region_churn"
+    assert events[0].tool_call.status == "in_progress"
+    assert events[1].response is not None
+    assert events[1].response.assistant_message == "Final answer."
+    assert events[1].response.tool_calls[0].model_dump() == {
+        "server_label": "data-fetch-tool",
+        "name": "summarize_region_churn",
+        "status": "completed",
+    }
+    assert database.rows[(session_id, request_id)].status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_stream_route_emits_server_sent_events() -> None:
+    database = PersistentChatRows()
+    session_id = uuid4()
+    request_id = uuid4()
+    client = FakeOgxClient([_reply("resp_route_stream", "route answer")])
+    application = FastAPI()
+    application.include_router(chat_router)
+    application.state.chat_service = _service(database, client)
+
+    transport = httpx.ASGITransport(app=application)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as async_client:
+        response = await async_client.post(
+            f"/chat/sessions/{session_id}/messages/stream",
+            json={
+                "request_id": str(request_id),
+                "selected_run_id": None,
+                "message": "Summarize a region",
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = [
+        json.loads(line.removeprefix("data: "))
+        for line in response.text.splitlines()
+        if line.startswith("data:")
+    ]
+    assert [event["type"] for event in events] == ["tool_call", "response"]
+    assert events[0]["tool_call"]["name"] == "summarize_region_churn"
+    assert events[1]["response"]["assistant_message"] == "route answer"
 
 
 @pytest.mark.asyncio

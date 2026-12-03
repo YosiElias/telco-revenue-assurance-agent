@@ -23,6 +23,8 @@ from data_fetch_tool.schemas import (
     FetchCustomerDataOutput,
     FetchRecord,
     FieldAlias,
+    RegionChurnSummaryInput,
+    RegionChurnSummaryOutput,
     ScalarValue,
 )
 
@@ -68,6 +70,79 @@ class InMemoryDataFetchClient:
             )
             next_cursor = _encode_cursor(prepared, last_source.record_id, sort_value)
         return FetchCustomerDataOutput(records=records, next_cursor=next_cursor)
+
+    async def summarize_region_churn(
+        self, request: RegionChurnSummaryInput
+    ) -> RegionChurnSummaryOutput:
+        region_customers = [
+            record
+            for record in self._records
+            if record.entity == "customers"
+            and record.attributes.get("region_id") == request.region_id
+        ]
+        customer_ids = {record.record_id for record in region_customers}
+        prediction_records = [
+            record
+            for record in self._records
+            if record.entity == "predictions"
+            and record.attributes.get("scoring_run_id") == str(request.scoring_run_id)
+            and record.attributes.get("model_type") == "churn"
+            and record.attributes.get("customer_id") in customer_ids
+        ]
+        dollar_weight = {
+            record.record_id: Decimal(str(record.attributes.get("dollar_weight", 0)))
+            for record in region_customers
+        }
+        class_counts: dict[int, list[int | Decimal]] = {}
+        for record in prediction_records:
+            class_id = cast(int, record.attributes["class_id"])
+            customer_id = cast(str, record.attributes["customer_id"])
+            counts = class_counts.setdefault(class_id, [0, Decimal(0)])
+            counts[0] = int(counts[0]) + 1
+            counts[1] = Decimal(counts[1]) + dollar_weight[customer_id]
+
+        matched_customers = [
+            record
+            for record in region_customers
+            if any(
+                item.attributes.get("customer_id") == record.record_id
+                for item in prediction_records
+            )
+        ]
+        top_customers = sorted(
+            matched_customers,
+            key=lambda record: (-dollar_weight[record.record_id], record.record_id),
+        )[:3]
+        prediction_by_customer = {
+            cast(str, record.attributes["customer_id"]): record for record in prediction_records
+        }
+        return RegionChurnSummaryOutput(
+            region_id=request.region_id,
+            scoring_run_id=request.scoring_run_id,
+            model_type="churn",
+            customer_count=len(prediction_records),
+            class_counts=[
+                {
+                    "class_id": class_id,
+                    "customer_count": int(counts[0]),
+                    "dollar_weight_sum": float(counts[1]),
+                }
+                for class_id, counts in sorted(class_counts.items())
+            ],
+            total_dollar_weight=float(
+                sum(Decimal(str(counts[1])) for counts in class_counts.values())
+            ),
+            top_customers=[
+                {
+                    "customer_id": record.record_id,
+                    "class_id": cast(
+                        int, prediction_by_customer[record.record_id].attributes["class_id"]
+                    ),
+                    "dollar_weight": float(dollar_weight[record.record_id]),
+                }
+                for record in top_customers
+            ],
+        )
 
     @staticmethod
     def _matches(

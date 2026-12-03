@@ -3,14 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from typing import Annotated, Any, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Path, Request
+from fastapi.responses import StreamingResponse
 
-from common.errors import ErrorCode, ErrorEnvelope, UpstreamError
+from common.errors import ErrorCode, ErrorEnvelope, ServiceError, UpstreamError
+from common.logging import get_request_id
 
-from ..services.chat import ChatMessageRequest, ChatMessageResponse, ChatService
+from ..services.chat import (
+    ChatMessageRequest,
+    ChatMessageResponse,
+    ChatService,
+    ChatStreamEvent,
+)
 
 CHAT_DEADLINE_SECONDS = 120.0
 
@@ -89,3 +97,86 @@ async def send_chat_message(
             "The chat request exceeded its response deadline.",
             retryable=True,
         ) from exc
+
+
+@router.post(
+    "/chat/sessions/{session_id}/messages/stream",
+    operation_id="streamChatMessage",
+    summary="Send a message and stream sanitized tool progress",
+    description=(
+        "Creates the same durable chat response as the JSON endpoint while streaming "
+        "allowlisted tool names and statuses. Tool arguments and results remain private."
+    ),
+    response_class=StreamingResponse,
+    responses={
+        200: {
+            "description": "Server-sent events containing tool progress and the final response.",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        },
+        **_ERROR_RESPONSES,
+    },
+    openapi_extra={
+        "x-side-effects": (
+            "Same durable side effects and idempotency semantics as sendChatMessage."
+        ),
+        "x-error-codes": [
+            "VALIDATION_ERROR",
+            "AUTHENTICATION_OR_AUTHORIZATION",
+            "IDEMPOTENCY_CONFLICT",
+            "UPSTREAM_UNAVAILABLE",
+            "INTERNAL_ERROR",
+        ],
+        "x-timeouts-and-retries": (
+            "Hard deadline is 120 seconds. Initial HTTP failures may be retried with the "
+            "same request_id; events after the stream starts are terminal."
+        ),
+        "x-ordering": "Tool events are ordered as OGX emits them; the response event is final.",
+        "x-versioning": "/api/v1; breaking event changes require /api/v2.",
+    },
+)
+async def stream_chat_message(
+    session_id: Annotated[
+        UUID,
+        Path(description="UUID chosen by the client and retained to resume this conversation."),
+    ],
+    body: ChatMessageRequest,
+    request: Request,
+) -> StreamingResponse:
+    async def event_stream() -> AsyncIterator[str]:
+        try:
+            async with asyncio.timeout(CHAT_DEADLINE_SECONDS):
+                async for event in _service(request).stream_message(
+                    session_id=session_id,
+                    request_id=body.request_id,
+                    message=body.message,
+                    selected_run_id=body.selected_run_id,
+                ):
+                    yield _server_sent_event(event)
+        except ServiceError as exc:
+            yield _server_sent_event(
+                ChatStreamEvent(
+                    type="error",
+                    error=exc.to_rest_envelope(get_request_id() or ""),
+                )
+            )
+        except Exception:
+            failure = ServiceError(
+                ErrorCode.INTERNAL_ERROR,
+                "The chat stream could not be completed.",
+            )
+            yield _server_sent_event(
+                ChatStreamEvent(
+                    type="error",
+                    error=failure.to_rest_envelope(get_request_id() or ""),
+                )
+            )
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _server_sent_event(event: ChatStreamEvent) -> str:
+    return f"data: {event.model_dump_json(exclude_none=True)}\n\n"

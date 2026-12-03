@@ -20,7 +20,7 @@ spec:
         {{- toYaml .Values.securityContext.pod | nindent 8 }}
       containers:
         - name: nginx
-          image: {{ printf "%s:%s" .Values.frontend.image .Values.image.tag | quote }}
+          image: {{ printf "%s:%s" .Values.frontend.image (.Values.frontend.imageTag | default .Values.image.tag) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["nginx"]
           args: ["-e", "/dev/stderr", "-g", "daemon off;"]

@@ -17,7 +17,7 @@ from typing import Literal, cast
 from uuid import UUID
 
 from pydantic import SecretStr, ValidationError
-from sqlalchemy import and_, or_, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
@@ -47,6 +47,10 @@ from data_fetch_tool.schemas import (
     FetchRecord,
     FieldAlias,
     FilterInput,
+    RegionChurnClassCount,
+    RegionChurnCustomer,
+    RegionChurnSummaryInput,
+    RegionChurnSummaryOutput,
     ScalarValue,
 )
 
@@ -533,6 +537,91 @@ class DatabaseDataFetchClient:
                 last_sort_value,
             )
         return FetchCustomerDataOutput(records=records, next_cursor=next_cursor)
+
+    async def summarize_region_churn(
+        self, request: RegionChurnSummaryInput
+    ) -> RegionChurnSummaryOutput:
+        class_statement = (
+            select(
+                ENTITY_TABLES["predictions"].c.class_id,
+                func.count(ENTITY_TABLES["predictions"].c.prediction_id).label("customer_count"),
+                func.sum(ENTITY_TABLES["customers"].c.dollar_weight).label("dollar_weight_sum"),
+            )
+            .select_from(ENTITY_TABLES["predictions"])
+            .join(
+                ENTITY_TABLES["customers"],
+                ENTITY_TABLES["predictions"].c.customer_id
+                == ENTITY_TABLES["customers"].c.customer_id,
+            )
+            .where(
+                ENTITY_TABLES["customers"].c.region_id == request.region_id,
+                ENTITY_TABLES["predictions"].c.scoring_run_id == request.scoring_run_id,
+                ENTITY_TABLES["predictions"].c.model_type == "churn",
+            )
+            .group_by(ENTITY_TABLES["predictions"].c.class_id)
+            .order_by(ENTITY_TABLES["predictions"].c.class_id)
+        )
+        top_statement = (
+            select(
+                ENTITY_TABLES["predictions"].c.customer_id,
+                ENTITY_TABLES["predictions"].c.class_id,
+                ENTITY_TABLES["customers"].c.dollar_weight,
+            )
+            .select_from(ENTITY_TABLES["predictions"])
+            .join(
+                ENTITY_TABLES["customers"],
+                ENTITY_TABLES["predictions"].c.customer_id
+                == ENTITY_TABLES["customers"].c.customer_id,
+            )
+            .where(
+                ENTITY_TABLES["customers"].c.region_id == request.region_id,
+                ENTITY_TABLES["predictions"].c.scoring_run_id == request.scoring_run_id,
+                ENTITY_TABLES["predictions"].c.model_type == "churn",
+            )
+            .order_by(
+                ENTITY_TABLES["customers"].c.dollar_weight.desc(),
+                ENTITY_TABLES["predictions"].c.customer_id.asc(),
+            )
+            .limit(3)
+        )
+        try:
+            async with self._session_factory() as session, session.begin():
+                await session.execute(_READ_ONLY_TRANSACTION)
+                class_rows = (await session.execute(class_statement)).mappings().all()
+                top_rows = (await session.execute(top_statement)).mappings().all()
+        except (SQLAlchemyError, TimeoutError, ConnectionError) as exc:
+            logger.warning("Read-only regional churn summary failed", exc_info=True)
+            raise DatabaseError(
+                ErrorCode.DATABASE_UNAVAILABLE,
+                "The data store is temporarily unavailable.",
+                retryable=True,
+            ) from exc
+
+        class_counts = [
+            RegionChurnClassCount(
+                class_id=int(row["class_id"]),
+                customer_count=int(row["customer_count"]),
+                dollar_weight_sum=float(row["dollar_weight_sum"] or 0),
+            )
+            for row in class_rows
+        ]
+        top_customers = [
+            RegionChurnCustomer(
+                customer_id=str(row["customer_id"]),
+                class_id=int(row["class_id"]),
+                dollar_weight=float(row["dollar_weight"]),
+            )
+            for row in top_rows
+        ]
+        return RegionChurnSummaryOutput(
+            region_id=request.region_id,
+            scoring_run_id=request.scoring_run_id,
+            model_type="churn",
+            customer_count=sum(item.customer_count for item in class_counts),
+            class_counts=class_counts,
+            total_dollar_weight=sum(item.dollar_weight_sum for item in class_counts),
+            top_customers=top_customers,
+        )
 
     def _build_statement(
         self,

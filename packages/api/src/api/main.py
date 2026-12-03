@@ -80,8 +80,8 @@ def create_app(settings_override: ApiSettings | None = None) -> FastAPI:
         description=(
             "Same-origin REST API for the analyst dashboard. The authenticated OpenShift Route "
             "is the authentication boundary; the backend trusts identity only from the "
-            "configured trusted ingress or proxy. Chat is synchronous request/reply and has "
-            "no latency service-level objective in v1."
+            "configured trusted ingress or proxy. Chat supports durable JSON request/reply and "
+            "server-sent tool-progress events, with no latency service-level objective in v1."
         ),
         lifespan=lifespan,
     )

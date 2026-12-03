@@ -2,7 +2,12 @@
 
 from typing import Protocol, runtime_checkable
 
-from data_fetch_tool.schemas import FetchCustomerDataInput, FetchCustomerDataOutput
+from data_fetch_tool.schemas import (
+    FetchCustomerDataInput,
+    FetchCustomerDataOutput,
+    RegionChurnSummaryInput,
+    RegionChurnSummaryOutput,
+)
 
 
 @runtime_checkable
@@ -11,3 +16,8 @@ class DataFetchClient(Protocol):
 
     async def fetch_customer_data(self, request: FetchCustomerDataInput) -> FetchCustomerDataOutput:
         """Return bounded, allowlisted records for one entity."""
+
+    async def summarize_region_churn(
+        self, request: RegionChurnSummaryInput
+    ) -> RegionChurnSummaryOutput:
+        """Return a deterministic churn summary for one region and run."""

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID
 
 from pydantic import Field
@@ -16,11 +17,11 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from common.errors import ErrorCode, ServiceError, UpstreamError
+from common.errors import ErrorCode, ErrorEnvelope, ServiceError, UpstreamError
 from common.models import CommonModel
 
 from ..db.models import ChatRequest
-from .ogx_client import OgxRequestRejected, OgxResponsesClient
+from .ogx_client import OgxReply, OgxRequestRejected, OgxResponsesClient, OgxToolCall
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,14 @@ class ChatMessageRequest(CommonModel):
     )
 
 
+class ChatToolCall(CommonModel):
+    """Sanitized tool-call metadata safe for the analyst UI."""
+
+    server_label: str = Field(description="Configured MCP service label.")
+    name: str = Field(description="Allowlisted MCP tool name.")
+    status: str = Field(description="Sanitized completion status.")
+
+
 class ChatMessageResponse(CommonModel):
     session_id: UUID = Field(
         description="Session specified in the request path.",
@@ -63,10 +72,23 @@ class ChatMessageResponse(CommonModel):
         description="Final assistant text after any allowlisted MCP tool calls.",
         examples=["I found 18 customers in churn class 1 for the latest run."],
     )
+    tool_calls: list[ChatToolCall] = Field(
+        default_factory=list,
+        description="Sanitized allowlisted tool names and completion statuses.",
+    )
     created_at: datetime = Field(
         description="UTC response completion time.",
         examples=["2026-10-21T11:10:00Z"],
     )
+
+
+class ChatStreamEvent(CommonModel):
+    """One server-sent chat progress or completion event."""
+
+    type: Literal["tool_call", "response", "error"]
+    tool_call: ChatToolCall | None = None
+    response: ChatMessageResponse | None = None
+    error: ErrorEnvelope | None = None
 
 
 class _SessionLock(Protocol):
@@ -156,6 +178,7 @@ class ChatService:
         request_id: UUID,
         message: str,
         selected_run_id: UUID | None = None,
+        on_tool_call: Callable[[OgxToolCall], Awaitable[None]] | None = None,
     ) -> ChatMessageResponse:
         """Return the persisted response or create one completed OGX response."""
 
@@ -177,12 +200,21 @@ class ChatService:
                 return _existing_response(row, message_sha256)
 
             try:
-                reply = await self._ogx_client.create_response(
-                    session_id,
-                    message,
-                    previous_response_id=previous_response_id,
-                    selected_run_id=selected_run_id,
-                )
+                if on_tool_call is None:
+                    reply = await self._ogx_client.create_response(
+                        session_id,
+                        message,
+                        previous_response_id=previous_response_id,
+                        selected_run_id=selected_run_id,
+                    )
+                else:
+                    reply = await self._create_response_with_progress(
+                        session_id,
+                        message,
+                        previous_response_id=previous_response_id,
+                        selected_run_id=selected_run_id,
+                        on_tool_call=on_tool_call,
+                    )
             except OgxRequestRejected:
                 # Persist the rejection so the request ID remains bound to this message.
                 # A same-content retry can reclaim it; changed content must still conflict.
@@ -195,6 +227,14 @@ class ChatService:
                 request_id=request_id,
                 response_id=reply.response_id,
                 assistant_message=reply.text,
+                tool_calls=[
+                    ChatToolCall(
+                        server_label=tool_call.server_label,
+                        name=tool_call.name,
+                        status=tool_call.status,
+                    )
+                    for tool_call in reply.tool_calls
+                ],
                 created_at=datetime.now(UTC),
             )
             await self._complete(row, response)
@@ -220,6 +260,81 @@ class ChatService:
                 },
             )
             return response
+
+    async def _create_response_with_progress(
+        self,
+        session_id: UUID,
+        message: str,
+        *,
+        previous_response_id: str | None,
+        selected_run_id: UUID | None,
+        on_tool_call: Callable[[OgxToolCall], Awaitable[None]],
+    ) -> OgxReply:
+        reply: OgxReply | None = None
+        async for progress in self._ogx_client.create_response_stream(
+            session_id,
+            message,
+            previous_response_id=previous_response_id,
+            selected_run_id=selected_run_id,
+        ):
+            if progress.tool_call is not None:
+                await on_tool_call(progress.tool_call)
+            if progress.reply is not None:
+                reply = progress.reply
+        if reply is None:
+            raise ServiceError(
+                ErrorCode.INTERNAL_ERROR,
+                "The analyst assistant returned no final response.",
+            )
+        return reply
+
+    async def stream_message(
+        self,
+        session_id: UUID,
+        request_id: UUID,
+        message: str,
+        selected_run_id: UUID | None = None,
+    ) -> AsyncIterator[ChatStreamEvent]:
+        """Yield live sanitized tool names, then the durable final response."""
+
+        progress_queue: asyncio.Queue[ChatStreamEvent] = asyncio.Queue()
+
+        async def record_tool_call(tool_call: OgxToolCall) -> None:
+            await progress_queue.put(
+                ChatStreamEvent(
+                    type="tool_call",
+                    tool_call=ChatToolCall(
+                        server_label=tool_call.server_label,
+                        name=tool_call.name,
+                        status=tool_call.status,
+                    ),
+                )
+            )
+
+        task = asyncio.create_task(
+            self.send_message(
+                session_id,
+                request_id,
+                message,
+                selected_run_id=selected_run_id,
+                on_tool_call=record_tool_call,
+            )
+        )
+        try:
+            while True:
+                if progress_queue.empty() and task.done():
+                    break
+                try:
+                    event = await asyncio.wait_for(progress_queue.get(), timeout=0.1)
+                except TimeoutError:
+                    continue
+                yield event
+            response = await task
+            yield ChatStreamEvent(type="response", response=response)
+        except BaseException:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            raise
 
     async def _load(self, session_id: UUID, request_id: UUID) -> ChatRequest | None:
         try:

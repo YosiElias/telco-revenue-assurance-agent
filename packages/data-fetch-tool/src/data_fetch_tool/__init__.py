@@ -5,6 +5,8 @@ from data_fetch_tool.schemas import (
     FetchCustomerDataInput,
     FetchCustomerDataOutput,
     FetchRecord,
+    RegionChurnSummaryInput,
+    RegionChurnSummaryOutput,
 )
 
 __all__ = [
@@ -12,4 +14,6 @@ __all__ = [
     "FetchCustomerDataInput",
     "FetchCustomerDataOutput",
     "FetchRecord",
+    "RegionChurnSummaryInput",
+    "RegionChurnSummaryOutput",
 ]

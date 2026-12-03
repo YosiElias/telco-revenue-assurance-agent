@@ -105,6 +105,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/chat/sessions/{session_id}/messages/stream': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Send a message and stream sanitized tool progress
+     * @description Creates the same durable chat response as the JSON endpoint while streaming allowlisted tool names and statuses. Tool arguments and results remain private.
+     */
+    post: operations['streamChatMessage'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -437,11 +457,39 @@ export interface components {
        */
       assistant_message: string;
       /**
+       * @description Sanitized allowlisted tool names and completion statuses.
+       * @example [
+       *       {
+       *         "server_label": "data-fetch-tool",
+       *         "name": "summarize_region_churn",
+       *         "status": "completed"
+       *       }
+       *     ]
+       */
+      tool_calls?: components['schemas']['ChatToolCall'][];
+      /**
        * Format: date-time
        * @description UTC response completion time.
        * @example 2026-10-21T11:10:00Z
        */
       created_at: string;
+    };
+    ChatToolCall: {
+      /**
+       * @description Configured MCP service label.
+       * @example data-fetch-tool
+       */
+      server_label: string;
+      /**
+       * @description Allowlisted MCP tool name.
+       * @example summarize_region_churn
+       */
+      name: string;
+      /**
+       * @description Sanitized completion status.
+       * @example completed
+       */
+      status: string;
     };
   };
   responses: {
@@ -750,6 +798,50 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ChatMessageResponse'];
+        };
+      };
+      400: components['responses']['ValidationError'];
+      401: components['responses']['AuthenticationError'];
+      403: components['responses']['AuthorizationError'];
+      /** @description The request ID was previously used with different message content or selected-run context. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      500: components['responses']['InternalError'];
+      503: components['responses']['UpstreamUnavailable'];
+    };
+  };
+  streamChatMessage: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /**
+         * @description UUID chosen by the client and retained to resume this conversation.
+         * @example 8239f3a1-94f0-4e9a-9179-2a7b10ef45b8
+         */
+        session_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ChatMessageRequest'];
+      };
+    };
+    responses: {
+      /** @description Server-sent events containing tool progress and the final response. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'text/event-stream': string;
         };
       };
       400: components['responses']['ValidationError'];

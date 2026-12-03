@@ -1,12 +1,24 @@
 import { useRef, useState, type FormEvent, type ReactElement } from 'react';
 import * as React from 'react';
 import { z } from 'zod';
-import { ApiError, sendChatMessage, type ChatMessageRequest } from '../services/api';
+import {
+  ApiError,
+  sendChatMessageStream,
+  type ChatMessageRequest,
+  type ChatToolCall,
+} from '../services/api';
 
 type ChatEntry =
   | { id: string; role: 'user'; status: 'complete'; text: string }
-  | { id: string; role: 'assistant'; status: 'complete'; text: string }
-  | { id: string; role: 'assistant'; status: 'pending'; text: string }
+  | {
+      id: string;
+      role: 'assistant';
+      status: 'complete';
+      text: string;
+      toolCalls: ChatToolCall[];
+      toolsExpanded: boolean;
+    }
+  | { id: string; role: 'assistant'; status: 'pending'; text: string; currentTool?: string }
   | { id: string; role: 'assistant'; status: 'error'; text: string; code: string };
 
 const sessionIdSchema = z.string().uuid();
@@ -76,7 +88,15 @@ export function ChatPanel({ selectedRunId }: ChatPanelProps): ReactElement {
     ]);
 
     try {
-      const response = await sendChatMessage(sessionId, request);
+      const response = await sendChatMessageStream(sessionId, request, (toolCall) => {
+        setMessages((current) =>
+          current.map((entry) =>
+            entry.id === assistantEntryId && entry.status === 'pending'
+              ? { ...entry, currentTool: toolCall.name }
+              : entry,
+          ),
+        );
+      });
       setMessages((current) =>
         current.map((entry) =>
           entry.id === assistantEntryId
@@ -85,6 +105,8 @@ export function ChatPanel({ selectedRunId }: ChatPanelProps): ReactElement {
                 role: 'assistant',
                 status: 'complete',
                 text: response.assistant_message,
+                toolCalls: response.tool_calls ?? [],
+                toolsExpanded: false,
               }
             : entry,
         ),
@@ -127,8 +149,8 @@ export function ChatPanel({ selectedRunId }: ChatPanelProps): ReactElement {
           </span>
         </div>
         <p className="ra-chat-description">
-          Ask about churn, transaction fraud, or service quality. Replies arrive as a single
-          response.
+          Ask about churn, transaction fraud, or service quality. Tool progress streams while the
+          final reply is prepared.
         </p>
         <div className="ra-chat-transcript" aria-live="polite" aria-relevant="additions text">
           {messages.length === 0 ? (
@@ -153,13 +175,59 @@ export function ChatPanel({ selectedRunId }: ChatPanelProps): ReactElement {
                       aria-label="Assistant response pending"
                     >
                       <span className="ra-pulse" aria-hidden="true" />
-                      {entry.text}
+                      <span className="ra-message-pending-copy">
+                        <span>{entry.text}</span>
+                        {entry.currentTool ? (
+                          <span className="ra-message-tool-live">Calling {entry.currentTool}…</span>
+                        ) : null}
+                      </span>
                     </div>
                   ) : entry.status === 'error' ? (
                     <div className="ra-message-error" role="alert">
                       <strong>{entry.code}</strong>
                       <span>{entry.text}</span>
                     </div>
+                  ) : entry.role === 'assistant' ? (
+                    <React.Fragment>
+                      <div className="ra-tool-trace">
+                        <button
+                          aria-expanded={entry.toolsExpanded}
+                          className="ra-tool-trace-button"
+                          type="button"
+                          onClick={() =>
+                            setMessages((current) =>
+                              current.map((item) =>
+                                item.id === entry.id &&
+                                item.status === 'complete' &&
+                                item.role === 'assistant'
+                                  ? { ...item, toolsExpanded: !item.toolsExpanded }
+                                  : item,
+                              ),
+                            )
+                          }
+                        >
+                          Tools used ({entry.toolCalls.length})
+                          <span aria-hidden="true">{entry.toolsExpanded ? '▴' : '▾'}</span>
+                        </button>
+                        {entry.toolsExpanded ? (
+                          entry.toolCalls.length > 0 ? (
+                            <ul className="ra-tool-trace-list">
+                              {entry.toolCalls.map((toolCall) => (
+                                <li
+                                  key={`${toolCall.server_label}-${toolCall.name}-${toolCall.status}`}
+                                >
+                                  <span>{toolCall.name}</span>
+                                  <span>{toolCall.status}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <span className="ra-tool-trace-empty">No tools used</span>
+                          )
+                        ) : null}
+                      </div>
+                      <p className="ra-message-text">{entry.text}</p>
+                    </React.Fragment>
                   ) : (
                     <p className="ra-message-text">{entry.text}</p>
                   )}

@@ -5,8 +5,8 @@ info:
   description: >-
     Same-origin REST API for the analyst dashboard. The authenticated OpenShift Route
     is the authentication boundary; the backend trusts identity only from the
-    configured trusted ingress or proxy. Chat is synchronous request/reply and has
-    no latency service-level objective in v1.
+    configured trusted ingress or proxy. Chat supports durable JSON request/reply and
+    server-sent tool-progress events, with no latency service-level objective in v1.
 servers:
   - url: /api/v1
     description: Same-origin API path behind the OAuth-protected Route
@@ -376,6 +376,66 @@ paths:
                       request_id: req_01J8Z2N5M9K9
                       retryable: false
                       details: []
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /chat/sessions/{session_id}/messages/stream:
+    post:
+      tags: [Chat]
+      operationId: streamChatMessage
+      summary: Send a message and stream sanitized tool progress
+      description: >-
+        Creates the same durable chat response as the JSON endpoint while streaming
+        allowlisted tool names and statuses. Tool arguments and results remain private.
+      x-side-effects: Same durable side effects and idempotency semantics as sendChatMessage.
+      x-error-codes:
+        [
+          VALIDATION_ERROR,
+          AUTHENTICATION_OR_AUTHORIZATION,
+          IDEMPOTENCY_CONFLICT,
+          UPSTREAM_UNAVAILABLE,
+          INTERNAL_ERROR,
+        ]
+      x-timeouts-and-retries: >-
+        Hard deadline is 120 seconds. Initial HTTP failures may be retried with the
+        same request_id; events after the stream starts are terminal.
+      x-ordering: Tool events are ordered as OGX emits them; the response event is final.
+      x-versioning: /api/v1; breaking event changes require /api/v2.
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          description: UUID chosen by the client and retained to resume this conversation.
+          schema:
+            type: string
+            format: uuid
+          example: 8239f3a1-94f0-4e9a-9179-2a7b10ef45b8
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatMessageRequest'
+      responses:
+        '200':
+          description: Server-sent events containing tool progress and the final response.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/AuthenticationError'
+        '403':
+          $ref: '#/components/responses/AuthorizationError'
+        '409':
+          description: The request ID was previously used with different message content or selected-run context.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '503':
           $ref: '#/components/responses/UpstreamUnavailable'
         '500':
@@ -890,8 +950,34 @@ components:
           type: string
           description: Final assistant text after any allowlisted MCP tool calls.
           example: I found 18 customers in churn class 1 for the latest completed run.
+        tool_calls:
+          type: array
+          description: Sanitized allowlisted tool names and completion statuses.
+          items:
+            $ref: '#/components/schemas/ChatToolCall'
+          example:
+            - server_label: data-fetch-tool
+              name: summarize_region_churn
+              status: completed
         created_at:
           type: string
           format: date-time
           description: UTC response completion time.
           example: '2026-10-21T11:10:00Z'
+    ChatToolCall:
+      type: object
+      additionalProperties: false
+      required: [server_label, name, status]
+      properties:
+        server_label:
+          type: string
+          description: Configured MCP service label.
+          example: data-fetch-tool
+        name:
+          type: string
+          description: Allowlisted MCP tool name.
+          example: summarize_region_churn
+        status:
+          type: string
+          description: Sanitized completion status.
+          example: completed

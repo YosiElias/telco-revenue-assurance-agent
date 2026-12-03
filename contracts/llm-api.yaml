@@ -187,8 +187,8 @@ components:
           properties:
             name:
               type: string
-              enum: [predict_churn, predict_fraud, predict_qoe, fetch_customer_data]
-              description: One of the four tools registered in the OGX allowlist.
+              enum: [predict_churn, predict_fraud, predict_qoe, fetch_customer_data, summarize_region_churn]
+              description: One of the five tools registered in the OGX allowlist.
               example: predict_churn
             description:
               type: string
@@ -219,7 +219,7 @@ components:
           properties:
             name:
               type: string
-              enum: [predict_churn, predict_fraud, predict_qoe, fetch_customer_data]
+              enum: [predict_churn, predict_fraud, predict_qoe, fetch_customer_data, summarize_region_churn]
               description: Approved MCP tool name selected by the model.
               example: predict_churn
             arguments:

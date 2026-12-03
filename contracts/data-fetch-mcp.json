@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:telco-revenue-assurance:data-fetch-mcp:1",
   "title": "Telco data-fetch MCP tool contract",
-  "description": "Input and output schemas for the single read-only fetch_customer_data FastMCP tool over streamable HTTP.",
+  "description": "Input and output schemas for the read-only data-fetch FastMCP tools over streamable HTTP.",
   "$defs": {
     "Entity": {
       "type": "string",
@@ -205,6 +205,68 @@
         }
       }
     },
+    "RegionChurnSummaryInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["region_id", "scoring_run_id"],
+      "properties": {
+        "region_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Exact opaque region identifier.",
+          "examples": ["region-12-35"]
+        },
+        "scoring_run_id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Persisted scoring run to summarize."
+        }
+      }
+    },
+    "RegionChurnClassCount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["class_id", "customer_count", "dollar_weight_sum"],
+      "properties": {
+        "class_id": {"type": "integer", "description": "Raw artifact churn class ID."},
+        "customer_count": {"type": "integer", "minimum": 0, "description": "Customers in this class."},
+        "dollar_weight_sum": {"type": "number", "minimum": 0, "description": "Synthetic dollar weight for this class."}
+      }
+    },
+    "RegionChurnCustomer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["customer_id", "class_id", "dollar_weight"],
+      "properties": {
+        "customer_id": {"type": "string", "minLength": 1, "maxLength": 200},
+        "class_id": {"type": "integer", "description": "Raw artifact churn class ID."},
+        "dollar_weight": {"type": "number", "minimum": 0}
+      }
+    },
+    "RegionChurnSummaryOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["region_id", "scoring_run_id", "model_type", "customer_count", "class_counts", "total_dollar_weight", "top_customers"],
+      "properties": {
+        "region_id": {"type": "string", "minLength": 1, "maxLength": 64},
+        "scoring_run_id": {"type": "string", "format": "uuid"},
+        "model_type": {"type": "string", "const": "churn"},
+        "customer_count": {"type": "integer", "minimum": 0},
+        "class_counts": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/RegionChurnClassCount"},
+          "description": "Deterministic counts computed by the database, not by the model."
+        },
+        "total_dollar_weight": {"type": "number", "minimum": 0},
+        "top_customers": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {"$ref": "#/$defs/RegionChurnCustomer"},
+          "description": "Highest-dollar-weight matched customers, ordered deterministically."
+        }
+      }
+    },
     "McpError": {
       "type": "object",
       "additionalProperties": false,
@@ -239,12 +301,20 @@
       }
     }
   },
-  "x-tool-definition": {
-    "name": "fetch_customer_data",
-    "description": "Read allowlisted customer, billing-cycle, transaction, QoE sample, or persisted prediction data by stable IDs and approved filters.",
-    "input_schema": "#/$defs/FetchCustomerDataInput",
-    "output_schema": "#/$defs/FetchCustomerDataOutput"
-  },
+  "x-tool-definitions": [
+    {
+      "name": "fetch_customer_data",
+      "description": "Read one allowlisted entity by stable IDs or approved filters. The model-visible schema and description derive per-entity aliases from x-entity-field-map and x-entity-filter-only-field-map.",
+      "input_schema": "#/$defs/FetchCustomerDataInput",
+      "output_schema": "#/$defs/FetchCustomerDataOutput"
+    },
+    {
+      "name": "summarize_region_churn",
+      "description": "Return deterministic raw churn class counts, total dollar weight, and top customers for one exact region_id and scoring_run_id.",
+      "input_schema": "#/$defs/RegionChurnSummaryInput",
+      "output_schema": "#/$defs/RegionChurnSummaryOutput"
+    }
+  ],
   "x-entity-field-map": {
     "customers": ["customer_id", "plan_type", "dollar_weight", "region_id", "churn_features", "qoe_features"],
     "billing_cycles": ["billing_cycle_id", "customer_id", "billing_cycle_start", "total_bill_amount", "churn_features"],
@@ -265,6 +335,7 @@
   },
   "x-contract-guarantees": {
     "side_effects": "Read-only. The MCP service performs no application database mutations.",
+    "model_visible_constraints": "The deployed MCP input schema includes entity-specific if/then constraints derived from x-entity-field-map and x-entity-filter-only-field-map.",
     "errors": "Tool errors use McpError with INVALID_ENTITY, INVALID_FIELD, INVALID_FILTER, RESULT_LIMIT_EXCEEDED, or DATABASE_UNAVAILABLE.",
     "timeouts_retries": "IDs, filter count, page size, and result rows are bounded. Callers set a deadline and may retry one transient DATABASE_UNAVAILABLE error.",
     "ordering": "Results sort by an approved requested field plus stable record ID, or by stable source key ascending when no sort is specified.",

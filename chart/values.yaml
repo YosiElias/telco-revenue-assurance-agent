@@ -309,6 +309,8 @@ ogx-ai:
       # Single quotes are consumed by the chart's wait script and YAML parser;
       # OGX resolves the env placeholder from telco-ogx-db at runtime.
       apiToken: "'${env.REMOTE_LLM_API_KEY}'"
+      # Leave room for prompt, tool schemas, and bounded tool results in the remote model context.
+      maxTokens: 384
       enabled: false
   env:
     - name: RUN_CONFIG_PATH
