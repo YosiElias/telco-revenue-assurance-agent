@@ -1,0 +1,39 @@
+# Pre-commit hooks wired to the same linters the Makefile runs, so local and
+# CI agree (see CONVENTIONS.md). Install once with:
+#   pip install pre-commit && pre-commit install
+# The Python hooks run through `uv run` so they use the project's pinned tool
+# versions from uv.lock, not whatever is on PATH.
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+      - id: check-merge-conflict
+      - id: check-toml
+      - id: check-yaml
+        args: [--allow-multiple-documents]
+        exclude: ^chart/templates/
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check (shared config)
+        entry: uv run ruff check --config packages/configs/ruff.toml
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: true
+      - id: ruff-format
+        name: ruff format (shared config)
+        entry: uv run ruff format --config packages/configs/ruff.toml
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: true
+      - id: scan-forbidden
+        name: forbidden-string scan
+        entry: make scan-forbidden
+        language: system
+        pass_filenames: false
+        always_run: true

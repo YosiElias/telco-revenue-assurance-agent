@@ -1,0 +1,27 @@
+# Shared mypy configuration for every Python package in the workspace.
+#
+# One source of truth: packages never carry their own mypy config. Run it
+# through the Makefile (`make typecheck`) or explicitly with
+#   mypy --config-file packages/configs/pyproject.toml packages
+#
+# strict implies: no untyped definitions, no untyped calls, no implicit
+# Optional, no implicit Any from missing generics, strict equality checking,
+# warn on returning Any, and no implicit re-exports. The spec's "no Any in a
+# signature" rule is enforced by ruff (ANN401 in packages/configs/ruff.toml).
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+pretty = true
+show_error_codes = true
+files = ["packages"]
+
+# The pydantic plugin synthesizes typed __init__ signatures from model fields,
+# so constructing a model with a mistyped or unknown field is a type error.
+# Settings subclasses keep all-optional init args (values arrive from env).
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_typed = true
+init_forbid_extra = true

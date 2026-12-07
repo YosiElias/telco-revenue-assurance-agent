@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage/
+htmlcov/
+
+# Node
+node_modules/
+.pnpm-bootstrap/
+.pnpm-store/
+.turbo/
+*.tsbuildinfo
+dist/
+
+# Environment and secrets (never commit real values; .env.example is names only)
+.env
+.env.*
+!.env.example
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Build output
+build/
+*.log
+
+# Helm (dependency archives are rebuilt by `make helm-depend`)
+chart/charts/
+*.tgz
+
+# Scratch output of generated-interface checks
+.tmp/

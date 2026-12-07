@@ -1,0 +1,58 @@
+# Shared ruff configuration for every Python package in the workspace.
+#
+# One source of truth: packages never carry their own ruff config. Run it
+# through the Makefile (`make lint`, `make format`) or explicitly with
+#   ruff check --config packages/configs/ruff.toml .
+#   ruff format --config packages/configs/ruff.toml .
+#
+# ruff also formats Python code blocks in Markdown files. The frozen
+# contracts, the factory's pipeline bookkeeping, docs/ and vendored sources
+# are outside this workspace's formatting scope and are excluded.
+
+line-length = 100
+target-version = "py312"
+extend-exclude = [".venv", "vendor", "contracts", "docs", ".qs-factory"]
+
+[lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort (import order)
+    "B",    # flake8-bugbear
+    "UP",   # pyupgrade (modern syntax for py312)
+    "SIM",  # flake8-simplify
+    "C4",   # flake8-comprehensions
+    "RUF",  # ruff-specific rules
+    "ASYNC",# blocking calls inside async functions
+    "S",    # flake8-bandit (security)
+    "T20",  # no print/breakpoint — log through common.logging
+    "PLE",  # pylint errors
+    "PLW",  # pylint warnings
+    "D",    # pydocstyle (docstrings on public code)
+    "ANN401",# no Any in a signature (the spec's typing rule)
+    "C901", # mccabe complexity
+]
+ignore = [
+    "D203",   # conflicts with D211 (blank line before class)
+    "D213",   # conflicts with D212 (multi-line docstring summary)
+    "B008",   # function call in default argument — the FastAPI Depends() idiom
+]
+
+[lint.per-file-ignores]
+"**/tests/**" = [
+    "S101",  # asserts are the point of tests
+    "S105",  # hardcoded password tokens in fixtures
+    "S106",  # hardcoded password function arguments in fixtures
+    "D",     # test names document themselves
+]
+
+[lint.isort]
+known-first-party = ["common", "data", "predictions", "api", "datagen"]
+
+[lint.mccabe]
+max-complexity = 10
+
+[format]
+quote-style = "double"
+indent-style = "space"

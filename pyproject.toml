@@ -1,0 +1,31 @@
+# uv workspace root for the telco-revenue-assurance-agent quickstart.
+#
+# This is a *virtual* root: it declares no [project] of its own. Every Python
+# package lives under packages/ and is discovered by the workspace glob, so a
+# new package becomes a workspace member the moment its pyproject.toml lands —
+# no root edit and no lockfile coordination is needed to add one.
+#
+# `uv sync` installs every workspace member (editable) plus the dev group below
+# into the single shared .venv at the repo root.
+#
+# Non-Python directories matched by the glob are excluded: packages/configs
+# holds shared lint/type/format configuration only, and packages/ui is a pnpm
+# workspace package.
+
+[dependency-groups]
+dev = [
+    "mypy>=1.14",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "ruff>=0.9",
+]
+
+[tool.uv.workspace]
+members = ["packages/*"]
+exclude = ["packages/configs", "packages/ui"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["packages"]
+addopts = "-ra"

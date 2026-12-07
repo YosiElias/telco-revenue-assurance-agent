@@ -1,0 +1,4 @@
+packages:
+  # Node workspace packages. Directories without a package.json (packages/configs)
+  # are ignored by pnpm's glob, so only real Node packages join the workspace.
+  - "packages/*"

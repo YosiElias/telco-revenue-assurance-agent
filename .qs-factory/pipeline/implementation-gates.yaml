@@ -1,0 +1,43 @@
+# Gate configuration for the telco-revenue-assurance-agent implement run.
+# Written by foundation-builder (Phase 3) from the approved implementation spec.
+#
+# Run from the repo root:
+#   bash <rh-qs-implement skill>/scripts/component-gate.sh --stage <stage>
+#
+# Prerequisite probes run the tools in their project environments (through uv,
+# after `make setup`) without installing anything. Node-side checks probe node
+# itself. Helm checks probe helm on PATH.
+
+checks:
+  lint:
+    target: lint
+    prerequisites:
+      - [uv, run, ruff, --version]
+      - [node, --version]
+  typecheck:
+    target: typecheck
+    prerequisites:
+      - [uv, run, mypy, --version]
+      - [node, --version]
+  test:
+    target: test
+    prerequisites:
+      - [uv, run, pytest, --version]
+      - [node, --version]
+  generated:
+    target: check-generated
+    prerequisites:
+      - [node, --version]
+  test-integration: >-
+    No local harness: the design deploys to OpenShift AI only (no local
+    runtime, no compose); first-party flow coverage runs as consumer fakes and
+    MSW mocks inside the unit suites, and end-to-end coverage is owned by
+    rh-qs-test-suite as Kind E2E.
+  helm-lint:
+    target: helm-lint
+    prerequisites:
+      - [helm, version, --short]
+  helm-template:
+    target: helm-template
+    prerequisites:
+      - [helm, version, --short]
