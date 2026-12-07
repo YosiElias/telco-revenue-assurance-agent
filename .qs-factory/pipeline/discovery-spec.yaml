@@ -35,7 +35,7 @@ interview_plan:
     - section: ai_touchpoints
       source: interview
       confidence: high
-      summary: "ReAct agent with four tools plus an LLM. LLM default is on-cluster; remote endpoint if the cluster cannot support it. Specific LLM left to architecture. The three experiment models are served on OpenShift AI in v1. New value is orchestration; models are not retrained for v1."
+      summary: "ReAct agent with four tools plus an LLM. LLM default is on-cluster; remote endpoint if the cluster cannot support it. Specific LLM left to architecture. The three experiment models are trained in-project on OpenShift AI in v1 (re-running ready-made Telco-AIX training code) and then served. New value is orchestration, not new model development."
     - section: constraints_and_non_goals
       source: interview
       confidence: high

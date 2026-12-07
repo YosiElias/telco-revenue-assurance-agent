@@ -13,7 +13,7 @@ technology_stack:
   vector_db: "Not required (no vector search or RAG in v1)"
   llm_orchestration: "OGX via ai-architecture-charts/ogx-ai"
   model_serving: "vLLM for Llama 3.1 8B via ai-architecture-charts/llm-service, KServe for ML models (churn/fraud/QoE)"
-  object_storage: "Not required in v1 (models artifacts stored in KServe-compatible locations)"
+  object_storage: "S4 (AWS-compatible) via ai-architecture-charts/aws-compatible-storage — stores trained model artifacts for the train-then-serve handoff to KServe"
   local_runtime: "Not required (OpenShift AI only deployment target)"
   monorepo: "Turborepo with pnpm and uv"
   deploy_platform: "Red Hat OpenShift AI"
@@ -149,10 +149,27 @@ components:
       - component: data-generator
         reason: "Data generator populates customers and transactions tables"
 
+  object-storage:
+    type: database
+    role: "S4 object storage holding the trained churn/fraud/QoE model artifacts, loaded by KServe InferenceServices"
+    technology: "S4 (AWS-compatible object storage, S3 API)"
+    delivery: chart
+
+    chart:
+      name: ai-architecture-charts/aws-compatible-storage
+      version: "TBD during implementation"
+
+    constraints:
+      - "Stores freshly trained artifacts from the three Telco-AIX training runs; KServe InferenceServices load artifacts from here (train-then-serve handoff)"
+      - "Uses the shared aws-compatible-storage chart (https://github.com/rh-ai-quickstart/ai-architecture-charts/tree/main/aws-compatible-storage), not a self-managed MinIO deployment"
+      - "Credentials exposed to training jobs and KServe via OpenShift secrets"
+
+    dependencies: []
+
   churn-model-serving:
     type: inference
     role: "LightGBM churn prediction model serving per-customer churn risk on latest billing cycle"
-    technology: "LightGBM artifact"
+    technology: "LightGBM model trained in-project from Telco-AIX churn experiment code"
     delivery: rhoai
 
     rhoai_features:
@@ -160,7 +177,9 @@ components:
         purpose: "KServe InferenceService for churn model (Flask wrapper or native runtime decided at implementation)"
 
     constraints:
-      - "Uses existing trained artifact from churn experiment (no retraining in v1)"
+      - "Trained in-project by re-running the ready-made training code from the Telco-AIX churn experiment (https://github.com/open-experiments/Telco-AIX/tree/main/churn); training code runs as-is with no new model development or tuning"
+      - "Train-then-serve on OpenShift AI: training executes on-cluster, and the freshly trained artifact is served by this component (no pre-baked or downloaded artifact)"
+      - "Follow the source experiment repo wherever possible for training and deployment of this model (training code, server packaging, preprocessing); adapt only where OpenShift AI integration requires"
       - "Serving approach (Flask vs KServe native with MLServer/OpenVINO/Triton) assessed per model at implementation"
 
     kb_sources:
@@ -174,11 +193,13 @@ components:
     dependencies:
       - component: prediction-tools
         reason: "Prediction tools wrap this model and handle serving protocol details"
+      - component: object-storage
+        reason: "Loads the freshly trained model artifact from object storage"
 
   fraud-model-serving:
     type: inference
     role: "Fraud detection model serving per-transaction fraud flags"
-    technology: "Existing RAFM artifact"
+    technology: "RandomForest fraud model trained in-project from Telco-AIX revenueassurance experiment code"
     delivery: rhoai
 
     rhoai_features:
@@ -186,7 +207,9 @@ components:
         purpose: "KServe InferenceService for fraud model (Flask wrapper or native runtime decided at implementation)"
 
     constraints:
-      - "Uses existing trained artifact from RAFM experiment (no retraining in v1)"
+      - "Trained in-project by re-running the ready-made training code from the Telco-AIX revenue assurance (RAFM) experiment (https://github.com/open-experiments/Telco-AIX/tree/main/revenueassurance, RandomForest pipeline — the repo's Transformer variant is not used); training code runs as-is with no new model development or tuning"
+      - "Train-then-serve on OpenShift AI: training executes on-cluster, and the freshly trained artifact is served by this component (no pre-baked or downloaded artifact)"
+      - "Follow the source experiment repo wherever possible for training and deployment of this model (training code, server packaging, preprocessing); adapt only where OpenShift AI integration requires"
       - "Serving approach (Flask vs KServe native) assessed per model at implementation"
 
     kb_sources:
@@ -198,11 +221,13 @@ components:
     dependencies:
       - component: prediction-tools
         reason: "Prediction tools wrap this model and handle serving protocol details"
+      - component: object-storage
+        reason: "Loads the freshly trained model artifact from object storage"
 
   qoe-model-serving:
     type: inference
     role: "Starlink QoE prediction model serving location-level quality scores"
-    technology: "Existing Starlink artifact"
+    technology: "Starlink QoE model trained in-project from Telco-AIX starlink experiment code"
     delivery: rhoai
 
     rhoai_features:
@@ -210,7 +235,9 @@ components:
         purpose: "KServe InferenceService for QoE model (Flask wrapper or native runtime decided at implementation)"
 
     constraints:
-      - "Uses existing trained artifact from Starlink experiment (no retraining in v1)"
+      - "Trained in-project by re-running the ready-made training code from the Telco-AIX starlink experiment (https://github.com/open-experiments/Telco-AIX/tree/main/starlink); training code runs as-is with no new model development or tuning"
+      - "Train-then-serve on OpenShift AI: training executes on-cluster, and the freshly trained artifact is served by this component (no pre-baked or downloaded artifact)"
+      - "Follow the source experiment repo wherever possible for training and deployment of this model (training code, server packaging, preprocessing); adapt only where OpenShift AI integration requires"
       - "Serving approach (Flask vs KServe native) assessed per model at implementation"
       - "Current limitation: uses satellite internet data (telecom QoE data is future enhancement)"
 
@@ -223,6 +250,8 @@ components:
     dependencies:
       - component: prediction-tools
         reason: "Prediction tools wrap this model and handle serving protocol details"
+      - component: object-storage
+        reason: "Loads the freshly trained model artifact from object storage"
 
   prediction-tools:
     type: worker
@@ -277,7 +306,8 @@ components:
     delivery: application
 
     constraints:
-      - "Generates from 3 HuggingFace datasets: Omer1234567/telco-churn-synthetic (~113k rows), fenar/starlink (100k), fenar/revenue_assurance (1M)"
+      - "Generates from 3 HuggingFace datasets: Omer1234567/telco-churn-synthetic (~113k rows, https://huggingface.co/datasets/Omer1234567/telco-churn-synthetic), fenar/starlink (100k, https://huggingface.co/datasets/fenar/starlink), fenar/revenue_assurance (1M, https://huggingface.co/datasets/fenar/revenue_assurance)"
+      - "Generated data is statistically similar to the training datasets (similar probabilities) or at least internally coherent — deliberately not an exact replication of training-set probabilities"
       - "Joins with customer_id (many transactions to one customer)"
       - "Assigns Starlink coordinates to customers grouped into regions with tunable QoE-churn coupling"
       - "Generates season/weather per region (same area gets same/close values at synthetic snapshot time)"
@@ -315,6 +345,8 @@ integration_patterns:
       path: "Prediction tools (cache check) → Data-fetch tool → KServe InferenceService (if miss) → Cached result"
     - name: "Data initialization"
       path: "Data generator → PostgreSQL (seed customers/transactions)"
+    - name: "Model training and artifact handoff"
+      path: "Telco-AIX training code (on-cluster) → S4 object storage → KServe InferenceService (artifact load)"
 
   security_boundaries:
     - point: "Frontend → Backend"
@@ -324,7 +356,7 @@ integration_patterns:
     - point: "Database access"
       mechanism: "PostgreSQL credentials via OpenShift secrets"
     - point: "Model storage"
-      mechanism: "S3/MinIO credentials for KServe model artifacts via OpenShift secrets"
+      mechanism: "S4 (aws-compatible-storage) credentials for model artifacts via OpenShift secrets"
 
 # ─── Architecture Diagram ─────────────────────────────────────
 architecture_diagram_path: .rhoai-qs/telco-revenue-assurance-agent/designs/architecture-diagram.mmd
@@ -357,7 +389,7 @@ testing_strategy:
 dependencies:
   - spec: .rhoai-qs/telco-revenue-assurance-agent/prds/prd.md
     fields_used: [use_case_summary, user_flows, data_model, ai_touchpoints, deploy_target, constraints]
-    content_hash: "sha256:99e986286746a147da622f7b1d17b213e80e355e05a8f570d0c8dc62a2228751"
+    content_hash: "sha256:9b6c1415e7eaf8f867b376ac26ca7b0e04562afd4da4cbb62f7d67db01dba478"
   - spec: .rhoai-qs/telco-revenue-assurance-agent/pipeline/prd-features.yaml
     fields_used: [input_features, deployment_questions, decision_points]
     content_hash: "sha256:48628815f4624f04a8c97216c8a78481a57f6a8f6e09efd3d4389d6913f2f687"

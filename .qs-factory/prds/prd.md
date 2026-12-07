@@ -16,7 +16,7 @@ The three models already work in isolation. The value of putting them behind one
 
 The primary user of the dashboard and chatbot is a revenue-assurance / churn / fraud **analyst**. The quickstart itself does not produce operator savings; it gives a running reference on OpenShift AI that can be pointed at their own data. "Evaluated" in v1 means the canned demo questions work against the synthetic store and the three prediction tools. There is no separate eval product or ROI study.
 
-Source experiments (prediction contracts as in Telco-AIX): Churn Prediction, Revenue Assurance and Fraud Management (RAFM), and Starlink Internet Service Quality of Experience Predictions.
+Source experiments (prediction contracts as in Telco-AIX): [Churn Prediction](https://github.com/open-experiments/Telco-AIX/tree/main/churn), [Revenue Assurance and Fraud Management (RAFM)](https://github.com/open-experiments/Telco-AIX/tree/main/revenueassurance), and [Starlink Internet Service Quality of Experience Predictions](https://github.com/open-experiments/Telco-AIX/tree/main/starlink). Follow these repos wherever possible for training and deployment of the three models; adapt only where OpenShift AI integration requires.
 
 ## User flows
 
@@ -79,11 +79,11 @@ Current source-data limitation: Churn and RAFM use synthetic telecom data; Starl
 
 **Model considerations:**
 
-- The three experiment models keep their existing trained artifacts in v1 (no retraining). Whether each one stays on its current Flask server or moves to OpenShift AI native serving (for example KServe with MLServer, OpenVINO Model Server, Triton, or a custom ServingRuntime) is **not frozen here**. The developer who investigates that experiment decides, based on what fits that model (artifact format, preprocessing, and whether a native runtime can take it without a rewrite).
+- The three experiment models are trained in-project on OpenShift AI by re-running the ready-made training code from their Telco-AIX experiment repos (churn: LightGBM; RAFM: RandomForest — the repo's Transformer variant is not used; Starlink: QoE model). Training code runs as-is with no new model development or tuning; no pre-baked or downloaded artifacts. The quickstart exists to demonstrate OpenShift AI for this use case, so the full train → serve → use flow happens on-cluster. Whether each one stays on its current Flask server or moves to OpenShift AI native serving (for example KServe with MLServer, OpenVINO Model Server, Triton, or a custom ServingRuntime) is **not frozen here**. The developer who investigates that experiment decides, based on what fits that model (artifact format, preprocessing, and whether a native runtime can take it without a rewrite).
 - Source experiment APIs (Flask `/predict-lgbm`, `/predict`, and so on) are the starting point, not a contract the agent is bound to. The frozen contract for the agent is the tool I/O above.
 - LLM: specific model left to architecture. Default is on-cluster if the cluster can host it (source note sized around a single L4/A10). If the cluster cannot support that, use a remote endpoint. GPU is optional.
 - No multilingual or extra safety-model requirement stated for v1.
-- New value is orchestration, not retraining the three experiment models in v1.
+- New value is orchestration, not new model development — the three models are trained by re-running the ready-made Telco-AIX training code as-is.
 
 Requirement mapping (context for architecture, not a stack decision): agent-with-tools over a shared store; three prediction **tools** in front of on-cluster experiment models (Flask or native serving, chosen per model); LLM on-cluster with remote fallback; web UI for the analyst; persistent customer + transaction store plus a synthetic generator/join; on-demand scoring, not a schedule.
 
@@ -91,10 +91,10 @@ Requirement mapping (context for architecture, not a stack decision): agent-with
 
 - **Primary:** OpenShift AI only
 - **Secondary:** none (no local podman)
-- **GPU:** Optional — default to on-cluster LLM when the cluster has resources; otherwise remote endpoint. The three experiment models run on the OpenShift AI cluster; Flask vs native serving is a per-model implementation choice (see AI touchpoints).
+- **GPU:** Optional — default to on-cluster LLM when the cluster has resources; otherwise remote endpoint. The three experiment models are trained and served on the OpenShift AI cluster; Flask vs native serving is a per-model implementation choice (see AI touchpoints).
 - **Scale:** Demo / reference using the **full** combined experiment sizes (~113k churn rows, 100k Starlink samples, 1M RAFM transactions). Not concurrent multi-tenant operator load. No committed latency number.
 
-Deployed pieces at requirement level: the three experiment models (each served however that model's investigation chose), a new agent + dashboard app, an LLM (on-cluster or remote), a customer/transaction database, unified Helm chart (model endpoints from configuration, not hardcoded host:port). Scoring and the agent call the prediction **tools**, not a raw model URL.
+Deployed pieces at requirement level: the three experiment models (each trained on-cluster from ready Telco-AIX training code, then served however that model's investigation chose), a new agent + dashboard app, an LLM (on-cluster or remote), a customer/transaction database, S4 object storage for model artifacts ([ai-architecture-charts/aws-compatible-storage](https://github.com/rh-ai-quickstart/ai-architecture-charts/tree/main/aws-compatible-storage) — training output handed to serving), unified Helm chart (model endpoints from configuration, not hardcoded host:port). Scoring and the agent call the prediction **tools**, not a raw model URL.
 
 ## Constraints and non-goals
 

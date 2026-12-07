@@ -14,6 +14,10 @@ flowchart TB
   PredTools -->|KServe v2 🔒| FraudModel[KServe: Fraud Model]
   PredTools -->|KServe v2 🔒| QoEModel[KServe: QoE Model]
   DataGen[Data Generator] -->|SQL| DB
+  Training[Telco-AIX Training Code] -->|trained artifacts 🔒| S4{{aws-compatible-storage / S4}}
+  S4 -->|artifact load 🔒| ChurnModel
+  S4 -->|artifact load 🔒| FraudModel
+  S4 -->|artifact load 🔒| QoEModel
 
   subgraph legend [Legend]
     direction LR
