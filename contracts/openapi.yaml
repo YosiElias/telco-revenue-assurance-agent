@@ -1,0 +1,1104 @@
+openapi: 3.1.0
+info:
+  title: Telco Revenue Assurance Agent API
+  version: 1.0.0
+  description: |
+    Hand-authored HTTP contract between the backend (packages/api, owner) and the
+    analyst dashboard (packages/ui, consumer). Never generated from a running
+    framework: the backend must conform to this file, and the UI generates its
+    TypeScript types from it (never hand-written).
+
+    Served-document identity (api-http verification): the OpenAPI document served
+    by packages/api at /openapi.json must be shape-identical to this file
+    (uv run pytest packages/api/tests/test_openapi_contract.py). The backend
+    therefore mirrors this file exactly: route function names generate the
+    operationIds, Pydantic models named after the component schemas carry the
+    field descriptions, response examples are attached through the route
+    decorators. Request-validation failures are mapped by a
+    RequestValidationError handler to 400 VALIDATION_ERROR with the Error
+    envelope, and FastAPI's auto-generated 422 responses are suppressed from
+    the served document - there is no 422 anywhere in this contract.
+
+    Global guarantees (api-http contract):
+      Side effects - GET endpoints are side-effect free. POST /api/v1/scoring/runs
+      enqueues exactly one new scoring run per call (re-triggering starts a new
+      run; v1 has no partial resume). Chat endpoints append sessions and
+      messages. No endpoint mutates customer or transaction data.
+      Errors - 400 VALIDATION_ERROR, 404 NOT_FOUND, 503 UPSTREAM_UNAVAILABLE
+      (OGX, a model endpoint, or the database unreachable), 500 INTERNAL_ERROR:
+      a structured envelope with stable codes; never tracebacks, never
+      200-with-error-body.
+      Timeouts / retries - the synchronous chat path is bounded by a server-side
+      LLM timeout (LLM_TIMEOUT_SECONDS, 180s per chat.completions call) under a
+      server-side turn deadline (AGENT_TURN_DEADLINE_SECONDS, 280s) that returns
+      a graceful partial response marked truncated inside the 300s client
+      budget. Timeout chain: edge Route annotated
+      haproxy.router.openshift.io/timeout: 600s, oauth-proxy upstream timeout
+      >= 300s, UI nginx /api proxy 300s, browser abort timeout 300s. Clients
+      retry only 503 with backoff, never 4xx.
+      Ordering - scoring results and metrics are queryable only for runs that
+      reached completed; chat messages return in append order per session.
+      Versioning - path-prefixed /api/v1; a breaking change requires a new
+      prefix.
+paths:
+  /api/v1/health:
+    get:
+      operationId: get_health
+      description: |
+        Readiness probe reflecting bounded database health and OGX reachability.
+        Guarantees: side effects - none. Errors - 503 UPSTREAM_UNAVAILABLE when
+        the database or OGX is unreachable (the check itself is bounded and
+        never hangs on a dead dependency); 500 INTERNAL_ERROR. Timeouts - each
+        dependency check is bounded (DB statement timeout; short OGX probe
+        timeout), so the endpoint answers within seconds. Ordering - n/a.
+        Versioning - /api/v1 prefix.
+      responses:
+        '200':
+          description: All dependency checks passed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+              example:
+                status: ok
+                checks:
+                  - name: database
+                    status: ok
+                  - name: ogx
+                    status: ok
+        '503':
+          description: A dependency check failed (database or OGX unreachable or timed out).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: UPSTREAM_UNAVAILABLE
+                message: One or more dependency checks failed
+                details:
+                  - field: ogx
+                    message: unreachable
+        '500':
+          description: Unexpected server-side failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: INTERNAL_ERROR
+                message: Unexpected server error
+                details: null
+  /api/v1/metrics/summary:
+    get:
+      operationId: get_metrics_summary
+      description: |
+        Dashboard summary metrics computed SQL-side from the latest completed
+        scoring run (churn rate, fraud count, average QoE by region, worst
+        region, dollar-weight aggregates).
+        Guarantees: side effects - none (GET). Errors - 503
+        UPSTREAM_UNAVAILABLE when the database is unreachable; 500
+        INTERNAL_ERROR. Timeouts - bounded by the DB statement timeout; clients
+        retry only 503 with backoff. Ordering - metrics reflect only runs that
+        reached completed; a run in progress never partially appears. When no
+        completed run exists the endpoint returns 200 with run_id null and all
+        metric fields null (the dashboard prompts the analyst to trigger a
+        run). Versioning - /api/v1 prefix.
+      responses:
+        '200':
+          description: |
+            Summary metrics from the latest completed scoring run, or an
+            all-null summary when no run has completed yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetricsSummary'
+              example:
+                run_id: 0e9d7a34-6f2a-4bd8-9c1f-8a2b5c7d1234
+                generated_at: '2026-12-07T16:41:02Z'
+                customers_scored: 25091
+                transactions_scored: 998877
+                overall_churn_rate: 0.264
+                fraud_count: 5231
+                avg_qoe_by_region:
+                  - region: region-07
+                    avg_qoe: 61.4
+                    customers_scored: 3412
+                  - region: region-03
+                    avg_qoe: 74.8
+                    customers_scored: 2980
+                worst_region: region-07
+                revenue_at_risk: 1520340.5
+                total_revenue_scored: 5762011.25
+        '503':
+          description: Database unreachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: UPSTREAM_UNAVAILABLE
+                message: Database unavailable
+                details: null
+        '500':
+          description: Unexpected server-side failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: INTERNAL_ERROR
+                message: Unexpected server error
+                details: null
+  /api/v1/scoring/runs:
+    post:
+      operationId: create_scoring_run
+      description: |
+        Trigger an on-demand full-store scoring run.
+        Guarantees: side effects - enqueues exactly one new scoring run per
+        call and returns promptly with a machine-readable run_id; the run
+        executes in a background worker, never inline in the request handler.
+        Re-triggering starts a new run (v1 has no partial resume; an
+        interrupted run stays queryable in its last persisted state). Customer
+        and transaction data is never mutated. Errors - 503
+        UPSTREAM_UNAVAILABLE when the database is unreachable (the run record
+        cannot be created); 500 INTERNAL_ERROR. Timeouts - responds in
+        milliseconds; clients retry only 503 with backoff. Ordering - results
+        and metrics for this run become queryable only after it reaches
+        completed. Versioning - /api/v1 prefix.
+      responses:
+        '202':
+          description: Scoring run enqueued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScoringRunCreated'
+              example:
+                run_id: 0e9d7a34-6f2a-4bd8-9c1f-8a2b5c7d1234
+                status: pending
+                created_at: '2026-12-07T16:38:44Z'
+        '503':
+          description: Database unreachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: UPSTREAM_UNAVAILABLE
+                message: Database unavailable
+                details: null
+        '500':
+          description: Unexpected server-side failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: INTERNAL_ERROR
+                message: Unexpected server error
+                details: null
+    get:
+      operationId: list_scoring_runs
+      description: |
+        List scoring runs, most recent first (unpaginated; runs are
+        analyst-triggered and few).
+        Guarantees: side effects - none (GET). Errors - 503
+        UPSTREAM_UNAVAILABLE when the database is unreachable; 500
+        INTERNAL_ERROR. Timeouts - bounded by the DB statement timeout.
+        Ordering - created_at descending. Versioning - /api/v1 prefix.
+      responses:
+        '200':
+          description: Scoring runs, most recent first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ScoringRunSummary'
+              example:
+                - run_id: 0e9d7a34-6f2a-4bd8-9c1f-8a2b5c7d1234
+                  status: completed
+                  created_at: '2026-12-07T16:38:44Z'
+                  finished_at: '2026-12-07T16:52:10Z'
+                - run_id: 3a1c88e0-52d7-4f19-b0a3-9c6d2e5f8b11
+                  status: failed
+                  created_at: '2026-12-06T09:12:03Z'
+                  finished_at: '2026-12-06T09:14:55Z'
+        '503':
+          description: Database unreachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: UPSTREAM_UNAVAILABLE
+                message: Database unavailable
+                details: null
+        '500':
+          description: Unexpected server-side failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: INTERNAL_ERROR
+                message: Unexpected server error
+                details: null
+  /api/v1/scoring/runs/{run_id}:
+    get:
+      operationId: get_scoring_run
+      description: |
+        Poll one scoring run's status and progress.
+        Guarantees: side effects - none (GET). Errors - 404 NOT_FOUND when no
+        run with this id exists; 503 UPSTREAM_UNAVAILABLE when the database is
+        unreachable; 500 INTERNAL_ERROR. Timeouts - bounded by the DB
+        statement timeout; clients retry only 503 with backoff. Ordering -
+        progress counters are monotonically non-decreasing while a run is
+        processing; results and metrics are queryable only once status is
+        completed. Versioning - /api/v1 prefix.
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          description: Scoring run identifier returned by POST /api/v1/scoring/runs.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The scoring run's status and progress.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScoringRunDetail'
+              example:
+                run_id: 0e9d7a34-6f2a-4bd8-9c1f-8a2b5c7d1234
+                status: processing
+                created_at: '2026-12-07T16:38:44Z'
+                started_at: '2026-12-07T16:38:45Z'
+                finished_at: null
+                total_customers: 25091
+                processed_customers: 14000
+                failed_customers: 3
+                error: null
+        '400':
+          description: Path parameter failed validation (run_id is not a UUID).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: VALIDATION_ERROR
+                message: Request validation failed
+                details:
+                  - field: run_id
+                    message: Input should be a valid UUID
+        '404':
+          description: No scoring run with this id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: NOT_FOUND
+                message: Scoring run not found
+                details: null
+        '503':
+          description: Database unreachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: UPSTREAM_UNAVAILABLE
+                message: Database unavailable
+                details: null
+        '500':
+          description: Unexpected server-side failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: INTERNAL_ERROR
+                message: Unexpected server error
+                details: null
+  /api/v1/chat/sessions:
+    post:
+      operationId: create_chat_session
+      description: |
+        Create a new chat session.
+        Guarantees: side effects - appends exactly one chat session; the title
+        is derived server-side from the first user message (first 80
+        characters) and is null until then. Errors - 503
+        UPSTREAM_UNAVAILABLE when the database is unreachable; 500
+        INTERNAL_ERROR. Timeouts - bounded by the DB statement timeout.
+        Ordering - n/a. Versioning - /api/v1 prefix.
+      responses:
+        '201':
+          description: Chat session created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatSession'
+              example:
+                session_id: 7c2f9a10-31e4-4f0a-b6c9-2d5e8f1a4b7c
+                title: null
+                created_at: '2026-12-07T16:44:12Z'
+                updated_at: '2026-12-07T16:44:12Z'
+        '503':
+          description: Database unreachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: UPSTREAM_UNAVAILABLE
+                message: Database unavailable
+                details: null
+        '500':
+          description: Unexpected server-side failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: INTERNAL_ERROR
+                message: Unexpected server error
+                details: null
+    get:
+      operationId: list_chat_sessions
+      description: |
+        List chat sessions, most recent first (unpaginated).
+        Guarantees: side effects - none (GET). Errors - 503
+        UPSTREAM_UNAVAILABLE when the database is unreachable; 500
+        INTERNAL_ERROR. Timeouts - bounded by the DB statement timeout.
+        Ordering - created_at descending. Versioning - /api/v1 prefix.
+      responses:
+        '200':
+          description: Chat sessions, most recent first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ChatSession'
+              example:
+                - session_id: 7c2f9a10-31e4-4f0a-b6c9-2d5e8f1a4b7c
+                  title: Why is the churn rate high in region-07?
+                  created_at: '2026-12-07T16:44:12Z'
+                  updated_at: '2026-12-07T16:47:58Z'
+        '503':
+          description: Database unreachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: UPSTREAM_UNAVAILABLE
+                message: Database unavailable
+                details: null
+        '500':
+          description: Unexpected server-side failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: INTERNAL_ERROR
+                message: Unexpected server error
+                details: null
+  /api/v1/chat/sessions/{session_id}:
+    get:
+      operationId: get_chat_session
+      description: |
+        One chat session with its full message list.
+        Guarantees: side effects - none (GET). Errors - 404 NOT_FOUND when no
+        session with this id exists; 503 UPSTREAM_UNAVAILABLE when the
+        database is unreachable; 500 INTERNAL_ERROR. Timeouts - bounded by the
+        DB statement timeout. Ordering - messages return in append order per
+        session (position ascending); tool messages appear between the
+        assistant message that requested them and the final assistant answer.
+        Versioning - /api/v1 prefix.
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          description: Chat session identifier.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The chat session and its messages in append order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatSessionDetail'
+              example:
+                session:
+                  session_id: 7c2f9a10-31e4-4f0a-b6c9-2d5e8f1a4b7c
+                  title: Why is the churn rate high in region-07?
+                  created_at: '2026-12-07T16:44:12Z'
+                  updated_at: '2026-12-07T16:47:58Z'
+                messages:
+                  - message_id: 9a4d2b6e-1c83-4e07-9f2a-5b8c3d1e7a90
+                    session_id: 7c2f9a10-31e4-4f0a-b6c9-2d5e8f1a4b7c
+                    position: 1
+                    role: user
+                    content: Why is the churn rate high in region-07?
+                    tool_name: null
+                    created_at: '2026-12-07T16:44:30Z'
+                  - message_id: c81f5a30-72d9-4b6e-8a0c-3f5e2d9b4a17
+                    session_id: 7c2f9a10-31e4-4f0a-b6c9-2d5e8f1a4b7c
+                    position: 2
+                    role: assistant
+                    content: ''
+                    tool_name: null
+                    created_at: '2026-12-07T16:44:41Z'
+                  - message_id: d06e4b81-19fa-4c25-907b-6a3d2c8f5e44
+                    session_id: 7c2f9a10-31e4-4f0a-b6c9-2d5e8f1a4b7c
+                    position: 3
+                    role: tool
+                    content: '{"result_id": "b3f0c9e2-41a7-4d58-8e6b-0f2a9c7d5e13", "table": "customers", "row_count": 4231, "truncated": true}'
+                    tool_name: fetch_customer_data
+                    created_at: '2026-12-07T16:44:42Z'
+        '400':
+          description: Path parameter failed validation (session_id is not a UUID).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: VALIDATION_ERROR
+                message: Request validation failed
+                details:
+                  - field: session_id
+                    message: Input should be a valid UUID
+        '404':
+          description: No chat session with this id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: NOT_FOUND
+                message: Chat session not found
+                details: null
+        '503':
+          description: Database unreachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: UPSTREAM_UNAVAILABLE
+                message: Database unavailable
+                details: null
+        '500':
+          description: Unexpected server-side failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: INTERNAL_ERROR
+                message: Unexpected server error
+                details: null
+  /api/v1/chat/sessions/{session_id}/messages:
+    post:
+      operationId: send_chat_message
+      description: |
+        Send one user message and run one synchronous agent turn: the backend
+        drives the OGX tool-calling loop (bounded iterations, server-side turn
+        deadline) and returns the final answer plus the compact tool history.
+        No SSE, no WebSocket - a single JSON POST.
+        Guarantees: side effects - appends exactly one user message plus the
+        turn's assistant/tool messages (idempotent per server-assigned message
+        id; there is no client idempotency key, so re-POSTing the same content
+        starts a new turn). Errors - 400 VALIDATION_ERROR when content is
+        empty or longer than 8000 characters; 404 NOT_FOUND when the session
+        does not exist; 503 UPSTREAM_UNAVAILABLE when OGX (or a model endpoint
+        or the database) is unreachable; 500 INTERNAL_ERROR. Timeouts - LLM
+        calls time out at LLM_TIMEOUT_SECONDS (180s) and the whole turn at
+        AGENT_TURN_DEADLINE_SECONDS (280s); on turn-deadline expiry the
+        endpoint returns 200 with truncated true and a graceful partial answer
+        built from the conversation so far (never a hang past the 300s client
+        budget). Ordering - the turn's messages append after all existing
+        session messages. Versioning - /api/v1 prefix.
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          description: Chat session identifier.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatTurnRequest'
+            example:
+              content: Are fraud-flagged customers in region-07 also churning?
+      responses:
+        '200':
+          description: |
+            The turn completed (fully, or gracefully truncated at the turn
+            deadline with truncated true).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatTurnResponse'
+              example:
+                session_id: 7c2f9a10-31e4-4f0a-b6c9-2d5e8f1a4b7c
+                user_message_id: 9a4d2b6e-1c83-4e07-9f2a-5b8c3d1e7a90
+                assistant_message_id: e5b7c3f1-8a2d-4e64-b9f0-1c3a5d7e9b24
+                answer: In region-07, 41% of fraud-flagged customers are also predicted to churn...
+                truncated: false
+                tool_events:
+                  - tool_name: fetch_customer_data
+                    arguments:
+                      region: region-07
+                      table: transactions
+                    status: ok
+                    duration_ms: 214
+                    error: null
+                    result:
+                      result_id: b3f0c9e2-41a7-4d58-8e6b-0f2a9c7d5e13
+                      table: transactions
+                      row_count: 8542
+                      truncated: true
+                  - tool_name: predict_churn
+                    arguments:
+                      customer_ids:
+                        - CUST-100234
+                        - CUST-100871
+                    status: ok
+                    duration_ms: 1837
+                    error: null
+                    result:
+                      scored: 2
+                      churned: 1
+                usage:
+                  prompt_tokens: 3120
+                  completion_tokens: 445
+                  total_tokens: 3565
+                  llm_calls: 3
+                created_at: '2026-12-07T16:47:58Z'
+        '400':
+          description: Request body failed validation (empty or oversized content).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: VALIDATION_ERROR
+                message: Request validation failed
+                details:
+                  - field: content
+                    message: String should have at most 8000 characters
+        '404':
+          description: No chat session with this id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: NOT_FOUND
+                message: Chat session not found
+                details: null
+        '503':
+          description: OGX, a model endpoint, or the database unreachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: UPSTREAM_UNAVAILABLE
+                message: OGX unavailable
+                details:
+                  - field: ogx
+                    message: connection refused
+        '500':
+          description: Unexpected server-side failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: INTERNAL_ERROR
+                message: Unexpected server error
+                details: null
+components:
+  schemas:
+    Error:
+      type: object
+      description: Structured error envelope returned by every failing endpoint. Never contains tracebacks or internal details.
+      properties:
+        code:
+          type: string
+          enum:
+            - VALIDATION_ERROR
+            - NOT_FOUND
+            - UPSTREAM_UNAVAILABLE
+            - INTERNAL_ERROR
+          description: Stable machine-readable error code (see contracts/errors.md).
+        message:
+          type: string
+          description: Human-readable summary; for INTERNAL_ERROR a fixed generic message with the traceback logged server-side only.
+        details:
+          anyOf:
+            - type: array
+              items:
+                $ref: '#/components/schemas/ErrorDetail'
+            - type: 'null'
+          description: Optional structured details (validation field errors or the failing upstream check); null when not applicable.
+      required:
+        - code
+        - message
+        - details
+    ErrorDetail:
+      type: object
+      description: One structured detail entry (a failing field or upstream check).
+      properties:
+        field:
+          type: string
+          description: Field name or dependency name the detail refers to.
+        message:
+          type: string
+          description: What failed.
+      required:
+        - field
+        - message
+    HealthStatus:
+      type: object
+      description: Readiness result; returned only when every check passed.
+      properties:
+        status:
+          type: string
+          enum:
+            - ok
+          description: Always ok on 200; any failing check yields 503 with the Error envelope instead.
+        checks:
+          type: array
+          description: One entry per dependency check (database, ogx).
+          items:
+            $ref: '#/components/schemas/HealthCheck'
+      required:
+        - status
+        - checks
+    HealthCheck:
+      type: object
+      description: One bounded dependency check result.
+      properties:
+        name:
+          type: string
+          enum:
+            - database
+            - ogx
+          description: Dependency name.
+        status:
+          type: string
+          enum:
+            - ok
+          description: Always ok on 200.
+      required:
+        - name
+        - status
+    MetricsSummary:
+      type: object
+      description: |
+        Dashboard summary metrics computed SQL-side from the latest completed
+        scoring run. Every field is null when no completed run exists
+        (run_id null); the shape never changes between those two states.
+      properties:
+        run_id:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: 'null'
+          description: The completed run these metrics were computed from, or null.
+        generated_at:
+          type: string
+          format: date-time
+          description: When the summary was computed.
+        customers_scored:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          description: Customers scored for churn and QoE in the run.
+        transactions_scored:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          description: Transactions scored for fraud in the run.
+        overall_churn_rate:
+          anyOf:
+            - type: number
+              minimum: 0
+              maximum: 1
+            - type: 'null'
+          description: Share of scored customers predicted Will Churn.
+        fraud_count:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          description: Count of transactions predicted Fraud in the run.
+        avg_qoe_by_region:
+          anyOf:
+            - type: array
+              items:
+                $ref: '#/components/schemas/RegionQoe'
+            - type: 'null'
+          description: Average QoE per region over the run's QoE predictions, ordered by region name ascending.
+        worst_region:
+          anyOf:
+            - type: string
+            - type: 'null'
+          description: Region with the lowest average QoE (ties broken by region name ascending).
+        revenue_at_risk:
+          anyOf:
+            - type: number
+            - type: 'null'
+          description: Sum of dollar_weight over customers predicted Will Churn.
+        total_revenue_scored:
+          anyOf:
+            - type: number
+            - type: 'null'
+          description: Sum of dollar_weight over all scored customers.
+      required:
+        - run_id
+        - generated_at
+        - customers_scored
+        - transactions_scored
+        - overall_churn_rate
+        - fraud_count
+        - avg_qoe_by_region
+        - worst_region
+        - revenue_at_risk
+        - total_revenue_scored
+    RegionQoe:
+      type: object
+      description: Average QoE for one region over a completed run's QoE predictions.
+      properties:
+        region:
+          type: string
+          description: Region name assigned by the data generator.
+        avg_qoe:
+          type: number
+          description: Mean QoE score over the region's scored customers.
+        customers_scored:
+          type: integer
+          description: Number of the region's customers scored for QoE.
+      required:
+        - region
+        - avg_qoe
+        - customers_scored
+    ScoringRunCreated:
+      type: object
+      description: Response of the scoring-run trigger; the run_id is the poll handle.
+      properties:
+        run_id:
+          type: string
+          format: uuid
+          description: Machine-readable identifier for polling GET /api/v1/scoring/runs/{run_id}.
+        status:
+          type: string
+          enum:
+            - pending
+          description: Always pending at creation.
+        created_at:
+          type: string
+          format: date-time
+          description: When the run was enqueued.
+      required:
+        - run_id
+        - status
+        - created_at
+    ScoringRunSummary:
+      type: object
+      description: List entry for a scoring run.
+      properties:
+        run_id:
+          type: string
+          format: uuid
+          description: Scoring run identifier.
+        status:
+          type: string
+          enum:
+            - pending
+            - processing
+            - completed
+            - failed
+          description: Run lifecycle state.
+        created_at:
+          type: string
+          format: date-time
+          description: When the run was enqueued.
+        finished_at:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+          description: When the run reached completed or failed; null while pending/processing.
+      required:
+        - run_id
+        - status
+        - created_at
+        - finished_at
+    ScoringRunDetail:
+      type: object
+      description: Status and progress of one scoring run. Progress counters are customer-grain (the scoring batch unit); fraud transactions are processed within each customer batch.
+      properties:
+        run_id:
+          type: string
+          format: uuid
+          description: Scoring run identifier.
+        status:
+          type: string
+          enum:
+            - pending
+            - processing
+            - completed
+            - failed
+          description: Run lifecycle state; a run interrupted by a backend restart remains queryable in its last persisted state (v1 does not resume it - re-trigger starts a new run).
+        created_at:
+          type: string
+          format: date-time
+          description: When the run was enqueued.
+        started_at:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+          description: When the worker picked the run up; null while pending.
+        finished_at:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+          description: When the run reached completed or failed; null while pending/processing.
+        total_customers:
+          type: integer
+          description: Customers to score in this run (set once counting completes).
+        processed_customers:
+          type: integer
+          description: Customers whose churn/QoE (and whose transactions' fraud) scoring finished.
+        failed_customers:
+          type: integer
+          description: Customers whose scoring produced per-record errors (isolated; the run continues).
+        error:
+          anyOf:
+            - type: string
+            - type: 'null'
+          description: Run-level failure message when status is failed; null otherwise.
+      required:
+        - run_id
+        - status
+        - created_at
+        - started_at
+        - finished_at
+        - total_customers
+        - processed_customers
+        - failed_customers
+        - error
+    ChatSession:
+      type: object
+      description: One chat session.
+      properties:
+        session_id:
+          type: string
+          format: uuid
+          description: Session identifier.
+        title:
+          anyOf:
+            - type: string
+            - type: 'null'
+          description: Server-derived from the first user message (first 80 characters); null until the first turn.
+        created_at:
+          type: string
+          format: date-time
+          description: When the session was created.
+        updated_at:
+          type: string
+          format: date-time
+          description: When the session last received a message.
+      required:
+        - session_id
+        - title
+        - created_at
+        - updated_at
+    ChatSessionDetail:
+      type: object
+      description: A chat session with its messages in append order.
+      properties:
+        session:
+          $ref: '#/components/schemas/ChatSession'
+        messages:
+          type: array
+          description: All messages in append order (position ascending), including role tool entries.
+          items:
+            $ref: '#/components/schemas/ChatMessage'
+      required:
+        - session
+        - messages
+    ChatMessage:
+      type: object
+      description: One persisted chat message (user, assistant, or tool result).
+      properties:
+        message_id:
+          type: string
+          format: uuid
+          description: Message identifier (server-assigned; writes are idempotent per message id).
+        session_id:
+          type: string
+          format: uuid
+          description: Owning session identifier.
+        position:
+          type: integer
+          minimum: 1
+          description: 1-based append position within the session; messages return ordered by it.
+        role:
+          type: string
+          enum:
+            - user
+            - assistant
+            - tool
+          description: Message role; tool entries carry tool_name.
+        content:
+          type: string
+          description: Message content (for role tool, the compact tool result JSON).
+        tool_name:
+          anyOf:
+            - type: string
+            - type: 'null'
+          description: Tool name for role tool messages; null for user/assistant.
+        created_at:
+          type: string
+          format: date-time
+          description: When the message was appended.
+      required:
+        - message_id
+        - session_id
+        - position
+        - role
+        - content
+        - tool_name
+        - created_at
+    ChatTurnRequest:
+      type: object
+      description: One user chat turn.
+      properties:
+        content:
+          type: string
+          minLength: 1
+          maxLength: 8000
+          description: The analyst's message.
+      required:
+        - content
+    ChatTurnResponse:
+      type: object
+      description: Result of one synchronous agent turn.
+      properties:
+        session_id:
+          type: string
+          format: uuid
+          description: The session the turn ran in.
+        user_message_id:
+          type: string
+          format: uuid
+          description: The persisted user message of this turn.
+        assistant_message_id:
+          type: string
+          format: uuid
+          description: The persisted final assistant message of this turn.
+        answer:
+          type: string
+          description: The final assistant answer, or the graceful partial answer when truncated is true.
+        truncated:
+          type: boolean
+          description: True when the server-side turn deadline expired and the loop stopped early (never an error - the response is 200).
+        tool_events:
+          type: array
+          description: The turn's tool history in execution order; bulky results appear as the compact fetch_customer_data reference, never raw row sets.
+          items:
+            $ref: '#/components/schemas/ToolEvent'
+        usage:
+          $ref: '#/components/schemas/TokenUsage'
+        created_at:
+          type: string
+          format: date-time
+          description: When the turn completed.
+      required:
+        - session_id
+        - user_message_id
+        - assistant_message_id
+        - answer
+        - truncated
+        - tool_events
+        - usage
+        - created_at
+    ToolEvent:
+      type: object
+      description: One executed agent tool call in the persisted transcript and the turn response.
+      properties:
+        tool_name:
+          type: string
+          enum:
+            - predict_churn
+            - predict_fraud
+            - predict_qoe
+            - fetch_customer_data
+          description: The executed tool (exactly four tools are registered).
+        arguments:
+          type: object
+          description: The validated tool arguments as executed.
+        status:
+          type: string
+          enum:
+            - ok
+            - error
+          description: Tool execution outcome; failures become data, never exceptions.
+        duration_ms:
+          type: integer
+          minimum: 0
+          description: Wall-clock execution time in milliseconds.
+        error:
+          anyOf:
+            - type: string
+            - type: 'null'
+          description: Error summary when status is error; null otherwise.
+        result:
+          anyOf:
+            - type: object
+            - type: 'null'
+          description: Compact tool result; for fetch_customer_data the lightweight reference (result_id, row count, truncation marker), for predictions small domain payloads.
+      required:
+        - tool_name
+        - arguments
+        - status
+        - duration_ms
+        - error
+        - result
+    TokenUsage:
+      type: object
+      description: Token accounting accumulated across the turn's LLM round trips.
+      properties:
+        prompt_tokens:
+          type: integer
+          description: Sum of prompt tokens over the turn's LLM calls.
+        completion_tokens:
+          type: integer
+          description: Sum of completion tokens over the turn's LLM calls.
+        total_tokens:
+          type: integer
+          description: prompt_tokens plus completion_tokens.
+        llm_calls:
+          type: integer
+          description: Number of LLM round trips the turn used.
+      required:
+        - prompt_tokens
+        - completion_tokens
+        - total_tokens
+        - llm_calls

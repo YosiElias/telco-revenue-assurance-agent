@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/rh-ai-quickstart/telco-revenue-assurance-agent/main/contracts/qoe-inference.json",
+  "title": "qoe-inference",
+  "description": "Contract qoe-inference. Owner: qoe-model-serving. Consumer: prediction-tools (packages/predictions). Change policy: owner-only; a consumer needing a change returns to the main agent.\n\nThe Telco-AIX starlink experiment's Flask /predict app, adapted only where OpenShift AI integration requires, running in a custom ServingRuntime behind the KServe InferenceService qoe-starlink (RawDeployment).\n\nEndpoint: POST http://qoe-starlink-predictor:80/predict — the predictor Service exposes port 80 targeting the declared containerPort (QOE_SERVING_PORT, default 8080, matching the PORT env the Flask app binds). One location per request: the tool sends exactly {latitude, longitude, season, weather} and receives {qoe, satellites, download, upload, latency}. Readiness: GET /health on the same Service returns 200 only when the model is usable (eager load at startup with fail-fast; the ServingRuntime declares a readinessProbe on /health). No external Route exposes the predictor (in-cluster only, network-policy guarded).\n\nArtifacts (train-then-serve): the artifact trio {starlink_transformer.pth (PyTorch state_dict of StarlinkTransformer — 2-layer nn.TransformerEncoder, d_model=8, nhead=4, dim_feedforward=128), scaler.joblib (StandardScaler), label_encoders.joblib (season/weather LabelEncoders)} published by the training/upload Job to s3://models/qoe, pulled by the storage initializer to /mnt/models (MODEL_DIR). The serving image ships the experiment's static data files (elevation cache, starlink locations, templates, static); only the three trained artifacts come from S4. The ISVC reaches Ready only after the upload Job completed (Helm hook ordering).\n\nServing-internal preprocessing (why the tool sends exactly four keys): the scaler is fit on 8 features in the order [latitude, longitude, elevation_m, visible_satellites, serving_satellites, signal_loss_db, season_encoded, weather_encoded]; /predict hardcodes visible_satellites=15, serving_satellites=3, signal_loss_db=0.51 and reads elevation from the elevation cache (default 100.0). The forward path stays exactly the experiment's (batch_first=True, X.unsqueeze(1), torch.mean(dim=1), model.eval(), torch.no_grad()) — the notebook/server class-definition discrepancy is deliberately not reconciled.\n\nGuarantees: side effects — none; the model loads eagerly at startup and fails fast. Errors — unseen season or weather values (outside the label-encoder vocabulary) return the defined 400 payload $defs/UnseenValueError, not an unhandled 500; other inference failures map to UPSTREAM_UNAVAILABLE in the tool. Timeouts/retries — explicit request timeout in the tool (PREDICTION_TIMEOUT_SECONDS, default 30s); readinessProbe on the Flask /health endpoint so the pod is Ready only when the model is usable. Ordering — n/a; one location per request. Versioning — artifact swap = new S4 prefix contents; the cache key includes MODEL_SERVING_VERSION.",
+  "$ref": "#/$defs/PredictRequest",
+  "$defs": {
+    "PredictRequest": {
+      "type": "object",
+      "description": "POST /predict body — exactly the four location keys, nothing else.",
+      "properties": {
+        "latitude": {
+          "type": "number",
+          "description": "Customer location latitude (original Starlink empirical distribution)."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "Customer location longitude (original Starlink empirical distribution)."
+        },
+        "season": {
+          "type": "string",
+          "description": "Season label; must be inside the season LabelEncoder's training vocabulary (the data generator emits only in-vocabulary values)."
+        },
+        "weather": {
+          "type": "string",
+          "description": "Weather label; must be inside the weather LabelEncoder's training vocabulary."
+        }
+      },
+      "required": ["latitude", "longitude", "season", "weather"],
+      "additionalProperties": false,
+      "examples": [
+        { "latitude": 48.8566, "longitude": 2.3522, "season": "Summer", "weather": "Clear" }
+      ]
+    },
+    "PredictResponse": {
+      "type": "object",
+      "description": "200 response from /predict — the QoE numbers for the requested location, key-for-key with the experiment's schema.",
+      "properties": {
+        "qoe": {
+          "type": "number",
+          "description": "Predicted quality-of-experience score."
+        },
+        "satellites": {
+          "type": "integer",
+          "description": "Predicted visible satellite count."
+        },
+        "download": {
+          "type": "number",
+          "description": "Predicted download throughput."
+        },
+        "upload": {
+          "type": "number",
+          "description": "Predicted upload throughput."
+        },
+        "latency": {
+          "type": "number",
+          "description": "Predicted latency."
+        }
+      },
+      "required": ["qoe", "satellites", "download", "upload", "latency"],
+      "additionalProperties": false,
+      "examples": [
+        { "qoe": 72.4, "satellites": 15, "download": 142.8, "upload": 12.6, "latency": 41.2 }
+      ]
+    },
+    "UnseenValueError": {
+      "type": "object",
+      "description": "400 response when season or weather is outside the corresponding LabelEncoder's vocabulary — a defined 4xx error payload, not an unhandled 500 (LabelEncoder.transform raises on unseen strings). The tool surfaces this as a per-item error slot; it signals a data-generation vocabulary bug, since the generator emits only in-vocabulary values.",
+      "properties": {
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": { "const": "UNSEEN_CATEGORY_VALUE" },
+            "field": { "enum": ["season", "weather"] },
+            "value": { "type": "string", "description": "The rejected input value." },
+            "allowed": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "The encoder's accepted vocabulary (its classes_)."
+            }
+          },
+          "required": ["code", "field", "value", "allowed"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["error"],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "error": {
+            "code": "UNSEEN_CATEGORY_VALUE",
+            "field": "season",
+            "value": "Monsoon",
+            "allowed": ["Spring", "Summer", "Autumn", "Winter"]
+          }
+        }
+      ]
+    },
+    "HealthResponse": {
+      "type": "object",
+      "description": "GET /health response (the ServingRuntime readinessProbe target). 200 with this body only after the artifact trio loaded eagerly and the model is usable; a missing or corrupt artifact makes the app exit non-zero or fail readiness instead of serving 500s.",
+      "properties": {
+        "status": { "const": "ok" }
+      },
+      "required": ["status"],
+      "additionalProperties": true
+    }
+  }
+}

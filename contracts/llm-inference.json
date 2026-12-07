@@ -1,0 +1,211 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/rh-ai-quickstart/telco-revenue-assurance-agent/main/contracts/llm-inference.json",
+  "title": "llm-inference",
+  "description": "Contract llm-inference. Owner: llm-serving (llm-service chart). Consumer: agent-orchestration (ogx-ai chart). Change policy: owner-only; a consumer needing a change returns to the main agent.\n\nvLLM inference behind the llm-service InferenceService (RawDeployment), speaking the OpenAI-compatible HTTP API. The consumer is OGX itself: the ogx-ai run-config registers the model against this endpoint, and the ogx-ai init container gates OGX startup on this endpoint's /v1/models.\n\nEndpoint (on-cluster profile): http://llama-3-1-8b-instruct-vllm.<release-namespace>.svc.cluster.local/v1 — the llama-3-1-8b-instruct-vllm ClusterIP Service that llm-service creates for the model key llama-3-1-8b-instruct (rawDeploymentMode true on BOTH ogx-ai and llm-service; the release namespace is deploy-time). Remote-fallback profile: the ogx-ai model entry carries url + apiToken and llm-service deploys no InferenceService for it; the model id stays unchanged either way. The predictor is cluster-local: no Route, no oauth-proxy on the LLM endpoint.\n\nServed model identity (the load-bearing invariant): the id in /v1/models data, vLLM's served-model-name, and the id OGX registers are all the same string: meta-llama/Llama-3.1-8B-Instruct. A model swap changes the model entry id, the vLLM tool-call parser, and the chat template together; served-model-name must always equal the id OGX registers.\n\nTool calling (required — without all three args vLLM accepts tools but never returns structured tool_calls, and the agent loop stalls on plain text with no error anywhere): the model entry's args carry --enable-auto-tool-choice, --tool-call-parser llama3_json, and --chat-template /chat-templates/tool_chat_template_llama3.2_json.jinja (the chart's bundled llama-3-1-8b-instruct entry provides exactly this triad; Llama 3.1 8B Instruct requires llama3_json).\n\nGuarantees: side effects — none; vLLM inference behind the InferenceService (RawDeployment). Errors — the predictor crash-loops on HuggingFace 401 for the gated meta-llama repo, so the Makefile deploy pre-flight fails before helm install when llm-service.secret.hf_token is empty while a meta-llama model is enabled; committed defaults render cleanly — the guard is deploy-time, not chart-time. Timeouts/retries — first-deploy weight download (~16GB bf16) dominates install time; model-wait budgets 25-30 minutes; the ogx-ai init container gates OGX startup on the model's /v1/models endpoint (no skipModelWait toggle — a slow download delays OGX readiness up to progressDeadlineSeconds 3600). Ordering — n/a. Versioning — a model swap changes the model entry id, the vLLM tool-call parser, and the chat template together; served-model-name must always equal the id OGX registers.\n\nModel registration topology (the global.models trap): the model is enabled separately under llm-service.models.llama-3-1-8b-instruct and ogx-ai.models.llama-3-1-8b-instruct — never through the shared global.models map (ogx-ai's mergeModels injects predictor URLs into the shared map and llm-service skips InferenceService creation for any model carrying a url).",
+  "$ref": "#/$defs/ModelsListResponse",
+  "$defs": {
+    "ModelsListResponse": {
+      "type": "object",
+      "description": "GET /v1/models response — the readiness gate the ogx-ai init container polls before starting OGX. data[].id is the served-model-name and must equal meta-llama/Llama-3.1-8B-Instruct (the id OGX registers).",
+      "properties": {
+        "object": { "const": "list" },
+        "data": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/ModelEntry" }
+        }
+      },
+      "required": ["object", "data"],
+      "additionalProperties": true,
+      "examples": [
+        {
+          "object": "list",
+          "data": [
+            {
+              "id": "meta-llama/Llama-3.1-8B-Instruct",
+              "object": "model",
+              "created": 1726099200,
+              "owned_by": "vllm",
+              "max_model_len": 14336
+            }
+          ]
+        }
+      ]
+    },
+    "ModelEntry": {
+      "type": "object",
+      "description": "One served model. The id is the single identity shared by vLLM's served-model-name, this listing, and the ogx-ai registration.",
+      "properties": {
+        "id": { "type": "string", "description": "Must be meta-llama/Llama-3.1-8B-Instruct for the pinned model entry." },
+        "object": { "const": "model" },
+        "created": { "type": "integer", "description": "Unix timestamp." },
+        "owned_by": { "type": "string", "description": "Serving backend identifier (vllm)." }
+      },
+      "required": ["id", "object", "created", "owned_by"],
+      "additionalProperties": true
+    },
+    "ChatCompletionRequest": {
+      "type": "object",
+      "description": "POST /v1/chat/completions request as OGX issues it: the registered model id, the message list, and the four tool definitions in OpenAI function format. vLLM returns structured tool_calls only when the model entry carries the llama3_json triad (--enable-auto-tool-choice, --tool-call-parser llama3_json, the llama3.2 JSON chat template).",
+      "properties": {
+        "model": {
+          "type": "string",
+          "description": "The id OGX registered (meta-llama/Llama-3.1-8B-Instruct)."
+        },
+        "messages": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/ChatMessage" }
+        },
+        "tools": {
+          "type": "array",
+          "description": "OpenAI function-format tool definitions (the agent's four tools).",
+          "items": { "$ref": "#/$defs/ToolDefinition" }
+        },
+        "tool_choice": {
+          "type": "string",
+          "description": "\"auto\" (default) or \"required\" (the one-shot nudge)."
+        }
+      },
+      "required": ["model", "messages"],
+      "additionalProperties": true
+    },
+    "ChatMessage": {
+      "type": "object",
+      "description": "One message in the OpenAI chat format (system/user/assistant/tool).",
+      "properties": {
+        "role": { "enum": ["system", "user", "assistant", "tool"] },
+        "content": {
+          "type": ["string", "null"],
+          "description": "Text content; null on an assistant message that only carries tool_calls."
+        },
+        "tool_calls": {
+          "type": "array",
+          "description": "Present on assistant messages that request tool execution.",
+          "items": { "$ref": "#/$defs/ToolCall" }
+        },
+        "tool_call_id": {
+          "type": "string",
+          "description": "On role tool messages: the call this result answers."
+        },
+        "name": {
+          "type": "string",
+          "description": "On role tool messages: the tool name."
+        }
+      },
+      "required": ["role", "content"],
+      "additionalProperties": true
+    },
+    "ToolDefinition": {
+      "type": "object",
+      "description": "One tool in OpenAI function format.",
+      "properties": {
+        "type": { "const": "function" },
+        "function": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "description": { "type": "string" },
+            "parameters": {
+              "type": "object",
+              "description": "JSON Schema of the tool arguments."
+            }
+          },
+          "required": ["name", "parameters"],
+          "additionalProperties": true
+        }
+      },
+      "required": ["type", "function"],
+      "additionalProperties": false
+    },
+    "ToolCall": {
+      "type": "object",
+      "description": "One requested tool execution on an assistant message.",
+      "properties": {
+        "id": { "type": "string", "description": "Call id the tool result echoes as tool_call_id." },
+        "type": { "const": "function" },
+        "function": { "$ref": "#/$defs/ToolFunction" }
+      },
+      "required": ["id", "type", "function"],
+      "additionalProperties": false
+    },
+    "ToolFunction": {
+      "type": "object",
+      "description": "The called function: name plus a JSON-string arguments payload (may be malformed — the consumer must parse tolerantly).",
+      "properties": {
+        "name": { "type": "string" },
+        "arguments": {
+          "type": "string",
+          "description": "JSON-encoded argument object as a string."
+        }
+      },
+      "required": ["name", "arguments"],
+      "additionalProperties": false
+    },
+    "ChatCompletionResponse": {
+      "type": "object",
+      "description": "POST /v1/chat/completions response. choices[0].message carries either final content or structured tool_calls; finish_reason may read \"stop\" even when tool_calls are present (the consumer checks tool_calls regardless).",
+      "properties": {
+        "id": { "type": "string" },
+        "object": { "const": "chat.completion" },
+        "choices": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "message": { "$ref": "#/$defs/ChatMessage" },
+              "finish_reason": {
+                "enum": ["stop", "tool_calls", "length"],
+                "description": "Advisory only — check message.tool_calls regardless."
+              }
+            },
+            "required": ["message", "finish_reason"],
+            "additionalProperties": true
+          }
+        },
+        "usage": { "$ref": "#/$defs/Usage" }
+      },
+      "required": ["id", "object", "choices", "usage"],
+      "additionalProperties": true,
+      "examples": [
+        {
+          "id": "chatcmpl-9f3a2b",
+          "object": "chat.completion",
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "content": null,
+                "tool_calls": [
+                  {
+                    "id": "call_abc123",
+                    "type": "function",
+                    "function": {
+                      "name": "predict_churn",
+                      "arguments": "{\"customer_ids\": [\"CUST-100234\"]}"
+                    }
+                  }
+                ]
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": { "prompt_tokens": 3120, "completion_tokens": 96, "total_tokens": 3216 }
+        }
+      ]
+    },
+    "Usage": {
+      "type": "object",
+      "description": "Token accounting for one completion; the consumer accumulates it across the loop.",
+      "properties": {
+        "prompt_tokens": { "type": "integer", "minimum": 0 },
+        "completion_tokens": { "type": "integer", "minimum": 0 },
+        "total_tokens": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["prompt_tokens", "completion_tokens", "total_tokens"],
+      "additionalProperties": true
+    }
+  }
+}
