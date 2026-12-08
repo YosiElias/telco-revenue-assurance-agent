@@ -208,3 +208,16 @@ service behaviour (chunking with a query counter, latest-cycle fetch,
 aggregates, persistence round-trips, closed-session access, bounded health
 probe) and the fake-vs-provider conformance battery. No live PostgreSQL is
 required and nothing skips.
+
+## Loader seam (sanctioned internal consumer)
+
+`packages/datagen` (the seed-Job generator) is the one sanctioned consumer
+of this package's ORM layer beyond the public service API: its bulk loader
+imports `data.models` (`Customer`, `Transaction`, `SeedMarker`) and the
+models' shared `Base` to write the single-transaction reload (COPY on
+PostgreSQL, chunked Core inserts elsewhere) and to read/write the seed
+marker. The seam is deliberate — the store-schema contract forbids raw SQL
+strings, so the loader targets the schema through the owning package's
+table definitions. It is import-only: datagen never mutates the models,
+and every other consumer still goes through the `DataService` protocol and
+the shipped fake.
