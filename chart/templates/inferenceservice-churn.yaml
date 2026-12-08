@@ -1,0 +1,29 @@
+{{- if .Values.churn.enabled }}
+# Churn InferenceService — a post-install/post-upgrade HOOK (weight 40,
+# after the training/upload Jobs at 30) so the ISVC object is created only
+# after the artifact exists in S4: otherwise the storage initializer
+# crash-loops the predictor until the upload completes.
+#
+# Name churn-lgbm == the model-settings.json name == the V2 route
+# (/v2/models/churn-lgbm/infer); the consumer URL is
+# http://churn-lgbm-predictor:80 (RawDeployment predictor Service).
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: churn-lgbm
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "model-serving") | nindent 4 }}
+  annotations:
+    serving.kserve.io/deploymentMode: RawDeployment
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "40"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  predictor:
+    serviceAccountName: {{ include "telco.modelServing.serviceAccountName" . }}
+    model:
+      modelFormat:
+        name: sklearn
+      runtime: mlserver-sklearn
+      storageUri: s3://{{ .Values.modelServing.bucket }}/churn-lgbm
+{{- end }}

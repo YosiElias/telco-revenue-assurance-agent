@@ -1,0 +1,41 @@
+# QoE serving image — the experiment's Flask app in a custom ServingRuntime.
+#
+# CPU torch wheels only, no accelerate/jupyter (the serving surface is
+# flask + torch + the pinned model stack that unpickles the scaler and label
+# encoders exactly as trained). The app (containers/qoe-serve/app.py) is the
+# vendored starlink-inference.py adapted for KServe: PORT and MODEL_DIR from
+# env, eager model load with fail-fast, /health readiness endpoint, defined
+# 4xx on unseen season/weather. The image ships the experiment's static data
+# files (elevation cache, locations, templates, static); only the three
+# trained artifacts come from S4 via the storage initializer into MODEL_DIR.
+#
+# Build from the repository root:
+#   podman build -f containers/qoe-serve/Containerfile --ignorefile containers/build-context.ignore \
+#     -t quay.io/rh-ai-quickstart/telco-revenue-assurance-agent-qoe-serve:0.1.0 .
+FROM registry.access.redhat.com/ubi9/python-312:latest
+USER root
+
+COPY containers/pinned-model-deps.txt /tmp/pinned-model-deps.txt
+RUN pip3 install --no-cache-dir \
+      --index-url https://download.pytorch.org/whl/cpu \
+      --extra-index-url https://pypi.org/simple \
+      torch==2.15.0 \
+    && pip3 install --no-cache-dir \
+      flask==3.1.3 \
+      flask-cors==6.0.5 \
+      -r /tmp/pinned-model-deps.txt \
+    && rm -f /tmp/pinned-model-deps.txt
+
+# The adapted app plus the experiment's static data files.
+COPY containers/qoe-serve/app.py /opt/app/app.py
+COPY vendor/telco-aix/starlink/data/ /opt/app/data/
+COPY vendor/telco-aix/starlink/static/ /opt/app/static/
+COPY vendor/telco-aix/starlink/templates/ /opt/app/templates/
+
+WORKDIR /opt/app
+USER 1001
+
+# The ServingRuntime sets PORT and MODEL_DIR (/mnt/models by default) and
+# probes /health; the predictor Service targets this port.
+EXPOSE 8080
+CMD ["python", "app.py"]

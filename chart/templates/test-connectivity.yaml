@@ -1,0 +1,71 @@
+{{- $apiService := printf "%s-%s" (include "telco.fullname" .) "api" }}
+# Helm test (helm test <release> / make model-wait / make verify-deploy).
+#
+# Verifies the model-serving path end to end from inside the namespace:
+# OGX's /v1/health (which OGX only serves once its wait-for-models init
+# container has seen the LLM's /models endpoint — so this test doubles as
+# the model-wait probe with a 25-30 minute first-deploy budget for the
+# ~16GB bf16 weight download) and the backend's own readiness endpoint.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ printf "%s-test-connectivity" (include "telco.fullname" .) }}
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "test") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  activeDeadlineSeconds: 1800
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: test-connectivity
+      image: registry.access.redhat.com/ubi9/python-312:latest
+      command:
+        - python3
+        - -c
+        - |
+          import json
+          import sys
+          import time
+          import urllib.request
+
+          CHECKS = [
+              ("ogx health", "http://ogx-ai:8321/v1/health"),
+              ("api health", "http://{{ $apiService }}:{{ .Values.api.service.port }}/api/v1/health"),
+          ]
+          # OGX comes up only after the vLLM model is downloaded and ready;
+          # poll well past the first-deploy download window.
+          deadline = time.monotonic() + 1700
+          pending = dict(CHECKS)
+          while pending and time.monotonic() < deadline:
+              for label, url in list(pending.items()):
+                  try:
+                      with urllib.request.urlopen(url, timeout=10) as response:
+                          body = json.loads(response.read().decode("utf-8"))
+                      print(label, "->", response.status, body, flush=True)
+                      del pending[label]
+                  except Exception as error:
+                      print(label, "not ready:", error, flush=True)
+              if pending:
+                  time.sleep(10)
+          if pending:
+              print("FAILED: never became ready:", ", ".join(pending), flush=True)
+              sys.exit(1)
+          print("All connectivity checks passed.", flush=True)
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 200m
+          memory: 256Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]

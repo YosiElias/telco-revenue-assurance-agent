@@ -1,0 +1,36 @@
+# Fraud training image — runs the vendored RAFM RandomForest pipeline at Job
+# runtime against its HuggingFace dataset, then publishes the artifact to S4.
+#
+# The RAFM dependency surface (per the experiment's Pipfile and the pinned
+# approach): kfp to import the pipeline module, pandas/scikit-learn/
+# imbalanced-learn pinned to the serving image's versions (pickle
+# compatibility), huggingface_hub for the dataset download, boto3 for the
+# publish step. python-dotenv is imported by the pipeline module itself.
+#
+# Build from the repository root:
+#   podman build -f containers/fraud-train/Containerfile --ignorefile containers/build-context.ignore \
+#     -t quay.io/rh-ai-quickstart/telco-revenue-assurance-agent-fraud-train:0.1.0 .
+FROM registry.access.redhat.com/ubi9/python-312:latest
+USER root
+
+COPY containers/pinned-model-deps.txt /tmp/pinned-model-deps.txt
+RUN pip3 install --no-cache-dir \
+      kfp==2.18.3 \
+      kfp-kubernetes \
+      python-dotenv \
+      huggingface_hub \
+      boto3 \
+      -r /tmp/pinned-model-deps.txt \
+    && rm -f /tmp/pinned-model-deps.txt
+
+# Vendored experiment sources (read-only), the pipeline runner and the
+# publish step.
+COPY vendor/telco-aix/revenueassurance/ /opt/telco-aix/revenueassurance/
+COPY containers/fraud-train/run_pipeline.py /opt/runner/run_pipeline.py
+COPY containers/fraud-train/publish.py /opt/publish/publish.py
+
+# The Job stages the workspace, then runs:
+#   python /opt/runner/run_pipeline.py --model-output artifacts/fraud-rf.pkl
+#   python /opt/publish/publish.py --model-input artifacts/fraud-rf.pkl ...
+WORKDIR /work
+USER 1001

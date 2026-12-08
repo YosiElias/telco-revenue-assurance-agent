@@ -1,0 +1,147 @@
+{{/* One ingress source entry: one of this chart's workloads (same namespace). */}}
+{{- define "telco.networkPolicy.from" -}}
+- podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+      app.kubernetes.io/component: {{ .component }}
+{{- end -}}
+
+{{/*
+NetworkPolicies rendering the design's security boundaries as per-target
+ingress allow-lists (a policy selecting a pod makes it isolated for ingress:
+everyone not listed is denied). Backends -> KServe models travel with the
+model-serving ServiceAccount token plus these policies; no Route exposes any
+of the guarded endpoints — the release's single Route terminates at the UI.
+
+The allow-lists state each target's ACTUAL client set:
+- model predictors <- the backend (the prediction tools are its only client;
+  the LLM predictor is deliberately NOT selected here — ogx-ai's init
+  container must keep reaching it)
+- OGX             <- the backend
+- PostgreSQL      <- the backend, the migration/seed Jobs, and the ogx-ai
+                     pod (OGX opens runtime connections to the shared
+                     instance)
+- storage         <- the backend, the training/upload Jobs, and the model
+                     predictor pods' storage initializers (KServe injects
+                     them as init containers inside the predictor pods)
+*/}}
+{{- $predictorApps := list }}
+{{- if .Values.churn.enabled }}
+{{- $predictorApps = append $predictorApps "isvc.churn-lgbm-predictor" }}
+{{- end }}
+{{- if .Values.fraud.enabled }}
+{{- $predictorApps = append $predictorApps "isvc.fraud-rf-predictor" }}
+{{- end }}
+{{- if .Values.qoe.enabled }}
+{{- $predictorApps = append $predictorApps "isvc.qoe-starlink-predictor" }}
+{{- end }}
+{{- if $predictorApps }}
+# Churn/fraud/QoE predictors: the backend only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-allow-model-predictors" (include "telco.fullname" .) }}
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "network-policy") | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          {{- $predictorApps | toYaml | nindent 10 }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        {{- include "telco.networkPolicy.from" (dict "Chart" .Chart "component" "api") | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 8081
+---
+{{- end }}
+# OGX: the backend only (cluster-local; no Route exposes it).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-allow-ogx-ai" (include "telco.fullname" .) }}
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "network-policy") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: ogx-ai
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        {{- include "telco.networkPolicy.from" (dict "Chart" .Chart "component" "api") | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 8321
+---
+# PostgreSQL: the backend, the migration/seed Jobs, and the ogx-ai pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-allow-pgvector" (include "telco.fullname" .) }}
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "network-policy") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: pgvector
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        {{- include "telco.networkPolicy.from" (dict "Chart" .Chart "component" "api") | nindent 8 }}
+        {{- include "telco.networkPolicy.from" (dict "Chart" .Chart "component" "db-migration") | nindent 8 }}
+        {{- include "telco.networkPolicy.from" (dict "Chart" .Chart "component" "seed") | nindent 8 }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ogx-ai
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+{{- if (index .Values "aws-compatible-storage").enabled }}
+# S4 storage: the backend, the training/upload Jobs, and the model predictor
+# pods' storage initializers (init containers inside the predictor pods).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-allow-storage" (include "telco.fullname" .) }}
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "network-policy") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ include "telco.storage.fullname" . }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        {{- include "telco.networkPolicy.from" (dict "Chart" .Chart "component" "api") | nindent 8 }}
+        {{- if .Values.churn.enabled }}
+        {{- include "telco.networkPolicy.from" (dict "Chart" .Chart "component" "churn-train") | nindent 8 }}
+        {{- end }}
+        {{- if .Values.fraud.enabled }}
+        {{- include "telco.networkPolicy.from" (dict "Chart" .Chart "component" "fraud-train") | nindent 8 }}
+        {{- end }}
+        {{- if .Values.qoe.enabled }}
+        {{- include "telco.networkPolicy.from" (dict "Chart" .Chart "component" "qoe-train") | nindent 8 }}
+        {{- end }}
+        {{- if $predictorApps }}
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values:
+                  {{- $predictorApps | toYaml | nindent 16 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ include "telco.storage.s3Port" . }}
+{{- end }}

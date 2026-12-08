@@ -1,0 +1,60 @@
+{{- if or .Values.churn.enabled .Values.fraud.enabled }}
+# SHARED MLServer sklearn ServingRuntime (owned by the churn component; the
+# fraud InferenceService references it explicitly — no second ServingRuntime
+# may claim the sklearn format, or runtime selection becomes ambiguous).
+#
+# The image is the mlserver 1.7.1-sklearn stack rebuilt on Python 3.12 with
+# lightgbm and imbalanced-learn added (see containers/mlserver-sklearn): the
+# training images pin numpy 2.5.x / scikit-learn 1.9.x, which do not install
+# on the seldon image's Python 3.10, and a version-skewed unpickle is a
+# load-time failure. KServe's storage initializer downloads the storageUri
+# prefix to /mnt/models; MLServer loads from there.
+apiVersion: serving.kserve.io/v1alpha1
+kind: ServingRuntime
+metadata:
+  name: mlserver-sklearn
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "model-serving") | nindent 4 }}
+spec:
+  supportedModelFormats:
+    - name: sklearn
+      autoSelect: true
+  multiModel: false
+  protocolVersions:
+    - v2
+  containers:
+    - name: kserve-container
+      image: "{{ .Values.modelServing.mlserverImage.repository }}:{{ .Values.modelServing.mlserverImage.tag }}"
+      command:
+        - mlserver
+      args:
+        - start
+        - /mnt/models
+      ports:
+        - containerPort: 8080
+          protocol: TCP
+      env:
+        - name: MLSERVER_MODELS_DIR
+          value: /mnt/models
+        - name: MLSERVER_HTTP_PORT
+          value: "8080"
+        - name: MLSERVER_GRPC_PORT
+          value: "8081"
+        - name: MLSERVER_HOST
+          value: 0.0.0.0
+        - name: MLSERVER_LOAD_MODELS_AT_STARTUP
+          value: "true"
+        # mlserver 1.7.1's parallel inference pool calls asyncio.get_event_loop()
+        # in its worker subprocesses, which uvloop rejects on Python 3.12
+        # ("no current event loop"); 0 disables the pool and runs inference
+        # in-process (verified: V2 predict_proba serves correctly).
+        - name: MLSERVER_PARALLEL_WORKERS
+          value: "0"
+      resources:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+        limits:
+          cpu: "2"
+          memory: 2Gi
+{{- end }}

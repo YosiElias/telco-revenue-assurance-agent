@@ -1,0 +1,35 @@
+# Shared MLServer sklearn serving image for the churn and fraud models.
+#
+# Serves the mlserver 1.7.1-sklearn stack (the version/flavor identified by
+# docker.io/seldonio/mlserver:1.7.1-sklearn) rebuilt on a Python 3.12 UBI
+# base: the training images run Python 3.12 and pin numpy 2.5.x / scikit-learn
+# 1.9.x / pandas 3.1.x, none of which install on the seldon image's Python
+# 3.10 — and a version-skewed unpickle is exactly the cryptic load-time
+# failure the train-then-serve contract forbids. lightgbm and imbalanced-learn
+# are added because the served artifacts are an LGBMClassifier and a
+# BalancedRandomForestClassifier, which the stock sklearn image cannot load.
+#
+# The ServingRuntime runs this image as:
+#   command [mlserver]  args [start, /mnt/models]  (MLSERVER_MODELS_DIR=/mnt/models,
+#   MLSERVER_PARALLEL_WORKERS=0 — mlserver 1.7.1's parallel pool is broken on
+#   Python 3.12: its worker subprocesses call asyncio.get_event_loop(), which
+#   uvloop rejects, crash-looping the workers; inference runs in-process)
+#
+# Build from the repository root:
+#   podman build -f containers/mlserver-sklearn/Containerfile --ignorefile containers/build-context.ignore \
+#     -t quay.io/rh-ai-quickstart/telco-revenue-assurance-agent-mlserver-sklearn:0.1.0 .
+FROM registry.access.redhat.com/ubi9/python-312:latest
+USER root
+
+# Pinned model stack shared with the churn/fraud training images (see
+# containers/pinned-model-deps.txt) plus the mlserver 1.7.1 sklearn runtime.
+COPY containers/pinned-model-deps.txt /tmp/pinned-model-deps.txt
+RUN pip3 install --no-cache-dir \
+      mlserver==1.7.1 \
+      mlserver-sklearn==1.7.1 \
+      -r /tmp/pinned-model-deps.txt \
+    && rm -f /tmp/pinned-model-deps.txt
+
+# lightgbm needs the OpenMP runtime (libgomp ships in the UBI base image).
+USER 1001
+EXPOSE 8080 8081

@@ -1,0 +1,72 @@
+{{- $component := "qoe-train" }}
+{{- if .Values.qoe.enabled }}
+# QoE training + publish Job (hook weight 30, before the ISVC hooks at 40):
+# runs the vendored Starlink notebook via nbconvert AT JOB RUNTIME against
+# the committed starlink_data.csv — never the analytical store — then
+# publishes the artifact trio (state_dict, scaler, label encoders) to
+# s3://<bucket>/qoe with byte-verified upload. The experiment sources are
+# copied into the writable workspace because the notebook writes models/
+# relative to its working directory.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-%s" (include "telco.fullname" .) $component }}
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" $component) | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "30"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: {{ .Values.qoe.job.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.qoe.job.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "telco.selectorLabels" (dict "Chart" .Chart "Release" .Release "component" $component) | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: qoe-train
+          image: "{{ .Values.qoe.trainImage.repository }}:{{ .Values.qoe.trainImage.tag }}"
+          imagePullPolicy: {{ .Values.qoe.trainImage.pullPolicy }}
+          workingDir: /work
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              cp -r /opt/telco-aix/starlink/. /work/
+              mkdir -p models
+              jupyter nbconvert \
+                --to notebook \
+                --execute starlink_model.ipynb \
+                --output executed-starlink_model.ipynb
+              python /opt/publish/publish.py \
+                --models-dir models \
+                --bucket {{ .Values.modelServing.bucket }} \
+                --prefix qoe
+          env:
+            - name: HOME
+              value: /tmp
+            {{- include "telco.storageEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.qoe.job.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: workspace
+              mountPath: /work
+      volumes:
+        - name: workspace
+          emptyDir:
+            # The committed training CSV copy plus the artifact trio.
+            sizeLimit: 10Gi
+{{- end }}

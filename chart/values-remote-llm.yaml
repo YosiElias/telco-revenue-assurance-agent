@@ -1,0 +1,23 @@
+---
+# Remote-LLM fallback profile (llm-serving component).
+#
+# Disables the on-cluster vLLM InferenceService for the LLM and registers
+# the remote endpoint in OGX instead — neither agent nor backend code
+# changes. Apply together with the endpoint pair, e.g.:
+#
+#   helm template <release> chart/ \
+#     -f chart/values-remote-llm.yaml \
+#     --set ogx-ai.models.llama-3-1-8b-instruct.url=https://my-endpoint/v1 \
+#     --set ogx-ai.models.llama-3-1-8b-instruct.apiToken=<token>
+#
+# (make deploy LLM_URL=... LLM_API_TOKEN=... wires exactly those --set
+# flags.) The model id stays meta-llama/Llama-3.1-8B-Instruct: llm-service
+# skips InferenceService creation for any model entry carrying a url, and
+# ogx-ai points its registered provider at the remote base_url.
+#
+# Do NOT apply this file without setting the url: that half-configuration
+# leaves OGX pointing at an <key>-vllm Service nobody deploys.
+llm-service:
+  models:
+    llama-3-1-8b-instruct:
+      enabled: false

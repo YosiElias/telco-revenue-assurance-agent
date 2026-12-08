@@ -1,0 +1,30 @@
+{{- if .Values.qoe.enabled }}
+# QoE InferenceService — a post-install/post-upgrade HOOK (weight 40, after
+# the training/upload Jobs at 30) so the ISVC object is created only after
+# the artifact trio exists in S4. The predictor is the custom Flask
+# ServingRuntime qoe-starlink (no MLServer, no model-settings.json); the
+# storage initializer downloads the trio into /mnt/models (MODEL_DIR).
+#
+# The consumer URL is http://qoe-starlink-predictor:80 — RawDeployment
+# exposes the predictor Service on port 80 targeting the declared
+# containerPort.
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: qoe-starlink
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "model-serving") | nindent 4 }}
+  annotations:
+    serving.kserve.io/deploymentMode: RawDeployment
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "40"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  predictor:
+    serviceAccountName: {{ include "telco.modelServing.serviceAccountName" . }}
+    model:
+      modelFormat:
+        name: qoe-starlink
+      runtime: qoe-starlink
+      storageUri: s3://{{ .Values.modelServing.bucket }}/qoe
+{{- end }}

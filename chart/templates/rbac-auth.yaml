@@ -1,0 +1,20 @@
+{{- if .Values.auth.enabled }}
+# Scoped RBAC for the oauth-proxy sidecar: the api ServiceAccount may
+# delegate token authentication to the OpenShift OAuth server (namespaced
+# RoleBinding to the built-in ClusterRole — no cluster-scoped permissions
+# are granted).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ printf "%s-api-auth-delegator" (include "telco.fullname" .) }}
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "auth") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth:delegator
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "telco.api.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

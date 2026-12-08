@@ -1,0 +1,73 @@
+{{- $component := "fraud-train" }}
+{{- if .Values.fraud.enabled }}
+# Fraud training + publish Job (hook weight 30, before the ISVC hooks at
+# 40): runs the vendored RAFM RandomForest pipeline as-is — the KFP
+# component functions in their pipeline order — against the
+# fenar/revenue_assurance HuggingFace dataset downloaded with bounded retry
+# (never the analytical store), then unwraps and publishes the artifact to
+# s3://<bucket>/fraud-rf with byte-verified upload.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-%s" (include "telco.fullname" .) $component }}
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" $component) | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "30"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: {{ .Values.fraud.job.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.fraud.job.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "telco.selectorLabels" (dict "Chart" .Chart "Release" .Release "component" $component) | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: fraud-train
+          image: "{{ .Values.fraud.image.repository }}:{{ .Values.fraud.image.tag }}"
+          imagePullPolicy: {{ .Values.fraud.image.pullPolicy }}
+          workingDir: /work
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              mkdir -p data artifacts staging
+              # Stage the dataset where the pipeline's data_prep reads it,
+              # run the four pipeline components, then publish the tuple.
+              python /opt/runner/run_pipeline.py \
+                --pipeline /opt/telco-aix/revenueassurance/01-telco-revass-randomforest-pipeline.py \
+                --model-output artifacts/fraud-rf.pkl
+              python /opt/publish/publish.py \
+                --model-input artifacts/fraud-rf.pkl \
+                --name fraud-rf \
+                --bucket {{ .Values.modelServing.bucket }} \
+                --prefix fraud-rf \
+                --staging staging/fraud-rf
+          env:
+            - name: HOME
+              value: /tmp
+            {{- include "telco.storageEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.fraud.job.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: workspace
+              mountPath: /work
+      volumes:
+        - name: workspace
+          emptyDir:
+            # The decompressed RAFM CSV plus pickled train/test splits.
+            sizeLimit: 10Gi
+{{- end }}

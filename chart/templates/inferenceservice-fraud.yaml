@@ -1,0 +1,29 @@
+{{- if .Values.fraud.enabled }}
+# Fraud InferenceService — a post-install/post-upgrade HOOK (weight 40,
+# after the training/upload Jobs at 30) so the ISVC object is created only
+# after the artifact exists in S4. References the SHARED mlserver-sklearn
+# runtime explicitly (churn's template owns it): a second ServingRuntime
+# claiming the sklearn format would make selection ambiguous.
+#
+# Name fraud-rf == the model-settings.json name == the V2 route; the
+# consumer URL is http://fraud-rf-predictor:80.
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: fraud-rf
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "model-serving") | nindent 4 }}
+  annotations:
+    serving.kserve.io/deploymentMode: RawDeployment
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "40"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  predictor:
+    serviceAccountName: {{ include "telco.modelServing.serviceAccountName" . }}
+    model:
+      modelFormat:
+        name: sklearn
+      runtime: mlserver-sklearn
+      storageUri: s3://{{ .Values.modelServing.bucket }}/fraud-rf
+{{- end }}

@@ -1,0 +1,47 @@
+# Churn training image — runs the vendored Telco-AIX churn notebook at Job
+# runtime, then publishes the LightGBM artifact to S4.
+#
+# The vendored churn sources carry the minimal pandas-3 compatibility patch
+# approved at the Phase 6 gate (see vendor/telco-aix/PROVENANCE.md): two
+# mechanical fixes, no model/feature/hyperparameter changes.
+#
+# Mirrors the experiment's own dependency surface (its Dockerfile installs
+# requirements.txt and runs the notebook; this image keeps the dependency
+# install but moves the notebook execution to Job runtime per the
+# train-on-cluster contract). The full requirements.txt must be satisfied at
+# build time so the notebook's `%pip install -r requirements.txt` cell is a
+# no-op at runtime; the pinned model stack from
+# containers/pinned-model-deps.txt is installed afterwards to force the exact
+# scikit-learn/imbalanced-learn/lightgbm/numpy/pandas/joblib versions the
+# serving image carries (pickle compatibility).
+#
+# torch/torchvision resolve to the CPU wheels via the pytorch CPU index (the
+# notebook never imports them; the default index would pull multi-GB CUDA
+# wheels into a CPU-only training Job).
+#
+# Build from the repository root:
+#   podman build -f containers/churn-train/Containerfile --ignorefile containers/build-context.ignore \
+#     -t quay.io/rh-ai-quickstart/telco-revenue-assurance-agent-churn-train:0.1.0 .
+FROM registry.access.redhat.com/ubi9/python-312:latest
+USER root
+
+# The notebook's runtime surface: jupyter + nbconvert execute the notebook;
+# libgomp backs lightgbm's OpenMP threads.
+COPY vendor/telco-aix/churn/requirements.txt /tmp/churn-requirements.txt
+COPY containers/pinned-model-deps.txt /tmp/pinned-model-deps.txt
+RUN pip3 install --no-cache-dir \
+      --extra-index-url https://download.pytorch.org/whl/cpu \
+      -r /tmp/churn-requirements.txt \
+    && pip3 install --no-cache-dir -r /tmp/pinned-model-deps.txt \
+    && pip3 install --no-cache-dir boto3 \
+    && rm -f /tmp/churn-requirements.txt /tmp/pinned-model-deps.txt
+
+# Vendored experiment sources (read-only) and the publish step.
+COPY vendor/telco-aix/churn/ /opt/telco-aix/churn/
+COPY containers/churn-train/publish.py /opt/publish/publish.py
+
+# The Job copies the experiment into its writable workspace, then runs:
+#   jupyter nbconvert --to notebook --execute 02-telco-churn-model-training.ipynb
+#   python /opt/publish/publish.py --model-input models/customer_churn_prediction_model_lgbm.pkl ...
+WORKDIR /work
+USER 1001

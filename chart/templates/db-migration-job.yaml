@@ -1,0 +1,51 @@
+{{- $component := "db-migration" }}
+# Database migration Job: applies the application schema (packages/data's
+# Alembic chain) by running the api image's migrate entrypoint — the same
+# `python -m data.migrate` make db-upgrade drives (the venv python is the
+# interpreter `uv run --package data` resolves; calling it directly avoids
+# uv's cache/HOME requirements under the arbitrary UID).
+#
+# Hook ordering: weight 10 (before the seed Job's 20). before-hook-creation
+# recreates the Job across upgrades (completed Jobs are immutable).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-%s" (include "telco.fullname" .) $component }}
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" $component) | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: {{ .Values.database.migrationJob.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.database.migrationJob.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "telco.selectorLabels" (dict "Chart" .Chart "Release" .Release "component" $component) | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: "{{ .Values.api.image.repository }}:{{ .Values.api.image.tag }}"
+          imagePullPolicy: {{ .Values.api.image.pullPolicy }}
+          # Bounded wait-for-database runs inside the entrypoint before
+          # alembic upgrade head; exits non-zero so backoffLimit retries.
+          command:
+            - /app/.venv/bin/python
+            - -m
+            - data.migrate
+          env:
+            {{- include "telco.dbEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.database.migrationJob.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]

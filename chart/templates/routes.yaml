@@ -1,0 +1,29 @@
+{{- $uiService := printf "%s-%s" (include "telco.fullname" .) "ui" }}
+# ONE edge-terminated Route, the release's only external endpoint. Path
+# routing: '/' is served by the UI (whose nginx reverse-proxies /api to the
+# backend — through the oauth-proxy sidecar when auth.enabled), so the
+# browser only ever calls same-origin relative paths. The 600s timeout
+# annotation covers synchronous chat turns end to end (oauth-proxy upstream
+# >= 300s, UI nginx /api proxy 300s, browser abort 300s).
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ include "telco.fullname" . }}
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "route") | nindent 4 }}
+  annotations:
+    haproxy.router.openshift.io/timeout: {{ .Values.route.timeout | quote }}
+spec:
+  {{- with .Values.route.host }}
+  host: {{ . | quote }}
+  {{- end }}
+  to:
+    kind: Service
+    name: {{ $uiService }}
+    weight: 100
+  port:
+    targetPort: http
+  tls:
+    termination: {{ .Values.route.tls.termination }}
+    insecureEdgeTerminationPolicy: {{ .Values.route.tls.insecureEdgeTerminationPolicy }}
+  wildcardPolicy: None

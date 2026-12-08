@@ -1,0 +1,45 @@
+# Backend API image — the FastAPI server and (same image) the database
+# migration Job entrypoint.
+#
+# Multi-stage, UBI bases only. The uv workspace is synced at build time with
+# `--package api` so the image carries the api package plus its workspace
+# dependencies (common, data, predictions) as editable installs rooted at
+# /app/packages — the migration Job needs the data package's Alembic chain on
+# disk, and `python -m data.migrate` resolves through the synced venv.
+#
+# Build from the repository root:
+#   podman build -f containers/api/Containerfile --ignorefile containers/build-context.ignore \
+#     -t quay.io/rh-ai-quickstart/telco-revenue-assurance-agent-api:0.1.0 .
+FROM registry.access.redhat.com/ubi9/python-312:latest AS builder
+COPY --from=ghcr.io/astral-sh/uv:0.9.7 /uv /uvx /usr/local/bin/
+USER root
+WORKDIR /app
+
+# Layer cache: workspace manifests + lockfile, then sources. The python is
+# pinned explicitly: the sclorg image carries both the 3.12 app python
+# (/usr/bin/python3.12) and RHEL's 3.9 system python, and uv's PATH search
+# would otherwise pick 3.9.
+COPY pyproject.toml uv.lock ./
+COPY packages/ ./packages/
+RUN uv sync --frozen --no-dev --package api --python /usr/bin/python3.12
+
+# --- Runtime -----------------------------------------------------------------
+FROM registry.access.redhat.com/ubi9/python-312:latest
+USER root
+COPY --from=ghcr.io/astral-sh/uv:0.9.7 /uv /uvx /usr/local/bin/
+COPY --from=builder /app /app
+WORKDIR /app
+# Non-root, arbitrary-UID safe: everything the process reads is world-readable
+# and it writes nothing inside the image tree.
+USER 1001
+
+# The venv carries the whole workspace (editable installs point back into
+# /app/packages), so both entrypoints resolve:
+#   API server:        /app/.venv/bin/python -m uvicorn api.main:create_app --factory \
+#                        --host 0.0.0.0 --port 8080
+#   DB migration Job:  /app/.venv/bin/python -m data.migrate
+# (the venv python is the interpreter `uv run --package data` would resolve;
+# calling it directly avoids uv's cache/HOME requirements under the
+# arbitrary UID the restricted SCC assigns.)
+ENV PATH="/app/.venv/bin:${PATH}"
+EXPOSE 8080

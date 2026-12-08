@@ -1,20 +1,394 @@
 ---
-# LLM configuration (optional)
-# Only needed if your quickstart requires a model.
+# ============================================================================
+# Telco Revenue Assurance Agent — chart values
 #
-# Option A: Bring your own model (MaaS - Model as a Service)
-# Uncomment and set these values to use an external model endpoint.
-# model:
-#   name: my-model
-#   endpoint: https://my-maas-instance:443    # full URL including protocol and port
-#   api_key: my-api-key
+# The committed defaults lint and template cleanly with NO --set flags. The
+# values an operator MUST supply at install time are exactly the empty
+# credentials: the PostgreSQL user/password/database (pgvector.secret.*), the
+# S4 access/secret keys (aws-compatible-storage.s3.*), and — for the
+# on-cluster LLM profile — llm-service.secret.hf_token (the HuggingFace token
+# for the gated meta-llama repository; `make deploy` refuses to install
+# without it). Everything else ships a working default.
 #
-# Option B: Deploy a model with this chart
-# When model is not set (or empty), the chart can deploy a default model.
-# Add your own InferenceService template under templates/ for this.
-model: {}
+# Every image tag is pinned; image repositories default to the project's
+# quay.io namespace and are built by `make build-all-images`.
+# ============================================================================
 
-# -- Add your quickstart-specific values below --
-# app:
-#   replicas: 1
-#   image: quay.io/my-org/my-app:latest
+# NOTE ON MODEL CONFIGURATION: the served LLM is enabled separately under
+# `llm-service.models.<key>` and `ogx-ai.models.<key>` below — deliberately
+# NOT through a shared `global.models` map. ogx-ai's mergeModels injects
+# predictor URLs into the shared map, and llm-service skips InferenceService
+# creation for any model entry carrying a url, so a shared entry silently
+# deploys no model. The same key and id must be enabled in both subcharts.
+
+# --- PostgreSQL (pgvector) ---------------------------------------------------
+# The single shared relational store: the application schema (customers,
+# transactions, chat, scoring, seed marker) and OGX's runtime state. The
+# subchart's fullnameOverride default keeps the Secret/Service named
+# `pgvector`, which ogx-ai's own wiring requires — do not change it.
+pgvector:
+  # Credentials are supplied at install time (make deploy PG_USER=... etc.);
+  # committed defaults are empty. host/port are cluster wiring, not secrets.
+  secret:
+    create: true
+    user: ""            # install-time: PostgreSQL user
+    password: ""        # install-time: PostgreSQL password
+    dbname: ""          # install-time: application database name
+    host: pgvector
+    port: "5432"
+  # Pool headroom: the worst-case sum of (pool + overflow) across the
+  # backend, migration Job and seed Job (3 x 16 = 48 with the defaults
+  # below) plus OGX's own connections must stay well under this.
+  args:
+    - -c
+    - max_connections=200
+  # ~1.2M seeded rows plus composite indexes; the 5Gi chart default is
+  # re-sized with headroom for the seed reload transaction and WAL.
+  volumeClaimTemplates:
+    - metadata:
+        name: pg-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 30Gi
+
+# --- S4 object storage (aws-compatible-storage) -------------------------------
+# Holds the trained model artifacts handed from the training Jobs to the
+# KServe InferenceServices. The `models` bucket is created by the upload Jobs
+# on head_bucket 404 — nothing is pre-provisioned. No Route exposes the
+# storage Service (in-cluster only, network-policy guarded).
+aws-compatible-storage:
+  enabled: true
+  # Resolves the in-cluster storage Service name; chart helpers derive every
+  # endpoint/annotation from this (nothing hardcodes the name).
+  fullnameOverride: model-storage
+  s3:
+    # Credentials are supplied at install time (make deploy S3_ACCESS_KEY=...
+    # etc.); committed defaults are empty — never the chart's demo values.
+    accessKeyId: ""
+    secretAccessKey: ""
+    region: us-east-1
+    # The KServe-annotated credentials Secret (chart/templates/secret-storage.yaml)
+    # owns this name; pointing the subchart at it keeps one credential source
+    # for the RGW, the training Jobs and the storage initializer.
+    existingSecret: model-storage-credentials
+  # The web UI is unused in-cluster; disabling auth avoids its extra
+  # credential requirements.
+  auth:
+    enabled: false
+  route:
+    enabled: false
+  service:
+    type: ClusterIP
+    s3Port: 7480
+
+# --- vLLM LLM serving (llm-service) ------------------------------------------
+# Serves Llama 3.1 8B Instruct (bf16, one GPU) for agent reasoning with the
+# chart's bundled entry — including the tool-calling triad
+# (--enable-auto-tool-choice --tool-call-parser llama3_json --chat-template
+# /chat-templates/tool_chat_template_llama3.2_json.jinja), which stays
+# UNCHANGED: missing any one of the three silently breaks OGX tool calling.
+llm-service:
+  enabled: true
+  # Must equal ogx-ai.rawDeploymentMode so the derived base_url targets the
+  # RawDeployment <key>-vllm Service (not a Knative-router URL).
+  rawDeploymentMode: true
+  secret:
+    enabled: true
+    # meta-llama/Llama-3.1-8B-Instruct is a gated HuggingFace repository.
+    # The committed default is empty and `make deploy` fails BEFORE helm
+    # install when the token is missing — chart-time validation is
+    # deliberately avoided so the committed defaults render cleanly.
+    hf_token: ""
+  models:
+    llama-3-1-8b-instruct:
+      id: meta-llama/Llama-3.1-8B-Instruct
+      enabled: true
+      # Chart-bundled sizing (1x nvidia.com/gpu, bf16, --max-model-len 14336,
+      # --max-num-seqs 32, 32Gi limit / 16Gi request) and args are used
+      # unchanged; the nvidia.com/gpu toleration is applied by the chart.
+      # GPU-node taint keys vary per cluster: extend per-model tolerations
+      # here when the cluster taints GPUs with instance-specific keys.
+
+# --- OGX agent runtime (ogx-ai) ------------------------------------------------
+# The stock OpenAI-compatible endpoint the backend's client-side tool-calling
+# loop drives. Stock means: mcp-servers stays empty, toolRuntime/toolGroups
+# keep their defaults, no custom image and no custom run config beyond the
+# model entry — the four agent tools execute in the backend process.
+ogx-ai:
+  enabled: true
+  rawDeploymentMode: true
+  # OGX is cluster-local (Service ogx-ai:8321): no Route exposes it.
+  route:
+    enabled: false
+  # pgvector stays enabled (the chart default): it wires OGX's POSTGRES_* env
+  # from the Secret named `pgvector` — the SHARED top-level instance. There
+  # is no second PostgreSQL: exactly one ships with this release.
+  # pgvector:
+  #   enabled: true
+  models:
+    llama-3-1-8b-instruct:
+      # Same key and id as the llm-service entry above; ogx-ai derives
+      # base_url http://llama-3-1-8b-instruct-vllm.<ns>.svc.cluster.local/v1
+      # from the key when rawDeploymentMode is true on both charts.
+      id: meta-llama/Llama-3.1-8B-Instruct
+      enabled: true
+  # Modest sizing for the runtime itself (no model weights on this pod).
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+
+# --- Frontend -> Backend security boundary (oauth-proxy) -----------------------
+# OAuth2 with RHOAI/OpenShift authentication lands at the platform layer
+# only: an oauth-proxy sidecar on the backend Deployment behind the single
+# edge-terminated Route. No auth code exists in any package. Set enabled:
+# false to expose the backend directly (dev clusters); the UI's /api proxy
+# then targets the api port instead of the proxy port.
+auth:
+  enabled: true
+  oauthProxy:
+    # Pinned OpenShift oauth-proxy image (the openshift/oauth-proxy project).
+    image: quay.io/openshift/origin-oauth-proxy:4.18
+    # Listener for plain HTTP behind the edge Route; the api Service exposes
+    # it as its second port and the UI's nginx /api proxy targets it.
+    port: 8081
+    # >= 300s so synchronous chat turns survive the proxy; the edge Route
+    # carries 600s and the browser aborts at 300s.
+    upstreamTimeoutSeconds: 300
+    # The proxy's endpoints live under the /api path (the UI nginx proxies
+    # /api/ to this sidecar), so the OAuth callback resolves to
+    # /api/oauth/callback through the same-origin Route.
+    proxyPrefix: /api/oauth
+    # Set when the Route host is auto-generated and the forwarded headers
+    # cannot reconstruct the external URL (deploy-time knob; see
+    # deployment.mk). Empty lets the proxy derive from X-Forwarded-* headers.
+    redirectUrl: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 256Mi
+
+# --- Edge Route ----------------------------------------------------------------
+# ONE edge-terminated Route: '/' is served by the UI (which reverse-proxies
+# /api to the backend), TLS terminates at the router, and the long-timeout
+# annotation covers synchronous chat turns end to end.
+route:
+  # Explicit host when you need a stable external name; empty lets OpenShift
+  # generate one. With auth.enabled: true and an auto-generated host, set
+  # auth.oauthProxy.redirectUrl so the OAuth callback builds correctly.
+  host: ""
+  timeout: 600s
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+
+# --- Backend API (packages/api) -------------------------------------------------
+api:
+  image:
+    repository: quay.io/rh-ai-quickstart/telco-revenue-assurance-agent-api
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  replicas: 1
+  service:
+    port: 8080
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+  ogx:
+    # OGX's OpenAI-compatible endpoint; the client normalizes to end at /v1.
+    baseUrl: http://ogx-ai:8321/v1
+    # Placeholder bearer token — OGX's run-config registers api_token "fake"
+    # in-cluster; this is not a credential.
+    apiKey: fake
+    # Candidate 1 of the pinned model-id fallback order.
+    modelId: llama-3-1-8b-instruct/meta-llama/Llama-3.1-8B-Instruct
+  agent:
+    llmTimeoutSeconds: "180"
+    maxIterations: "20"
+    turnDeadlineSeconds: "280"
+    scoringBatchSize: "500"
+    toolResultMaxRows: "5000"
+    toolResultMaxChars: "8000"
+  predictions:
+    # RawDeployment predictor Services expose port 80.
+    churnUrl: http://churn-lgbm-predictor:80
+    fraudUrl: http://fraud-rf-predictor:80
+    qoeUrl: http://qoe-starlink-predictor:80
+    timeoutSeconds: "30"
+    cacheTtlSeconds: "3600"
+    cacheMaxEntries: "10000"
+    # Cache-key token: bumping it (and rolling the backend) invalidates
+    # cached predictions after a retrain.
+    servingVersion: "1"
+
+# --- Analyst UI (packages/ui) ----------------------------------------------------
+ui:
+  image:
+    repository: quay.io/rh-ai-quickstart/telco-revenue-assurance-agent-ui
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  service:
+    port: 8080
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 256Mi
+
+# --- Database wiring (shared by backend, migration Job, seed Job) ----------------
+database:
+  # Alembic head shipped by packages/data; consumers gate on it before first
+  # use. Bump together with a new migration revision.
+  expectedMigrationVersion: "001"
+  pool:
+    size: "8"
+    maxOverflow: "8"
+    statementTimeoutMs: "60000"
+  migrationJob:
+    # Runs the api image's migrate entrypoint: bounded wait-for-database,
+    # then alembic upgrade head. backoffLimit covers slow database startup.
+    backoffLimit: 3
+    activeDeadlineSeconds: 900
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+
+# --- Seed Job (packages/datagen) ---------------------------------------------------
+# Post-install/post-upgrade hook (weight after the migration hook): waits for
+# schema readiness, downloads the three HuggingFace datasets, and loads the
+# deterministic synthetic store. Idempotent via the generator-version +
+# config-hash marker; backoffLimit 0 because the entrypoint owns retries.
+datagen:
+  image:
+    repository: quay.io/rh-ai-quickstart/telco-revenue-assurance-agent-datagen
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  seed: "42"
+  qoeChurnCoupling: "0.5"
+  churnDataset: Omer1234567/telco-churn-synthetic
+  rafmDataset: fenar/revenue_assurance
+  starlinkDataset: fenar/starlink
+  maxTxPerCustomer: "40"
+  resources:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+    limits:
+      cpu: "2"
+      memory: 6Gi
+
+# --- Shared KServe serving wiring --------------------------------------------------
+modelServing:
+  # Bucket the training/upload Jobs create on 404; the ISVC storageUris are
+  # s3://<bucket>/<prefix>.
+  bucket: models
+  # Shared MLServer runtime image (churn + fraud) — see
+  # containers/mlserver-sklearn.
+  mlserverImage:
+    repository: quay.io/rh-ai-quickstart/telco-revenue-assurance-agent-mlserver-sklearn
+    tag: "0.1.0"
+
+# --- Churn model (Telco-AIX LightGBM) -----------------------------------------------
+# Training Job runs the vendored notebook at Job runtime against the
+# notebook's OWN generated data (never the analytical store), then publishes
+# the unwrapped LGBMClassifier to s3://models/churn-lgbm. The InferenceService
+# is created (hook weight 40) only after the upload Job completed.
+churn:
+  enabled: true
+  image:
+    repository: quay.io/rh-ai-quickstart/telco-revenue-assurance-agent-churn-train
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  job:
+    backoffLimit: 3
+    # Notebook training over ~1M generated rows; sized generously, never a
+    # 300s-class cap.
+    activeDeadlineSeconds: 7200
+    resources:
+      requests:
+        cpu: "1"
+        memory: 2Gi
+      limits:
+        cpu: "4"
+        memory: 8Gi
+
+# --- Fraud model (Telco-AIX RAFM BalancedRandomForest) --------------------------------
+# Training Job runs the vendored pipeline components as-is against the
+# fenar/revenue_assurance HuggingFace dataset, then publishes the unwrapped
+# BalancedRandomForestClassifier to s3://models/fraud-rf. Rides the SHARED
+# mlserver-sklearn ServingRuntime — no second sklearn-claiming runtime.
+fraud:
+  enabled: true
+  image:
+    repository: quay.io/rh-ai-quickstart/telco-revenue-assurance-agent-fraud-train
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  job:
+    backoffLimit: 3
+    # BalancedRandomForest (200 trees, max_depth 100) over ~1M rows is the
+    # slowest trainer; sized generously.
+    activeDeadlineSeconds: 14400
+    resources:
+      requests:
+        cpu: "1"
+        memory: 2Gi
+      limits:
+        cpu: "4"
+        memory: 8Gi
+
+# --- QoE model (Telco-AIX Starlink transformer) -----------------------------------------
+# Training Job runs the vendored notebook against the committed
+# starlink_data.csv and publishes the artifact trio to s3://models/qoe; the
+# predictor is the experiment's Flask app in a custom ServingRuntime
+# (kserve-container, declared containerPort == PORT, readinessProbe /health,
+# no external Route).
+qoe:
+  enabled: true
+  trainImage:
+    repository: quay.io/rh-ai-quickstart/telco-revenue-assurance-agent-qoe-train
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  serveImage:
+    repository: quay.io/rh-ai-quickstart/telco-revenue-assurance-agent-qoe-serve
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  # The Flask app's PORT env and the ServingRuntime's declared containerPort;
+  # the predictor Service still exposes 80 (RawDeployment), so the consumer
+  # URL is http://qoe-starlink-predictor:80.
+  servingPort: 8080
+  job:
+    backoffLimit: 3
+    # 200 epochs over the 12MB CSV on CPU; sized generously.
+    activeDeadlineSeconds: 3600
+    resources:
+      requests:
+        cpu: "1"
+        memory: 2Gi
+      limits:
+        cpu: "4"
+        memory: 8Gi
+  servingResources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 2Gi

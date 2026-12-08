@@ -1,8 +1,35 @@
 apiVersion: v2
-name: my-quickstart
-description: A Helm chart for deploying an AI quickstart on OpenShift AI
+name: telco-revenue-assurance-agent
+description: >
+  Telco Revenue Assurance Agent — an OpenShift AI quickstart deploying an
+  OGX-driven revenue-assurance analyst agent (churn, fraud and QoE insights)
+  over a seeded PostgreSQL analytical store, with three freshly trained
+  Telco-AIX models served through KServe.
 type: application
 version: 0.1.0
 appVersion: "1.0.0"
 maintainers:
-  - name: CONTRIBUTOR_NAME
+  - name: Red Hat AI Quickstart
+dependencies:
+  # PostgreSQL (pgvector) — the single shared relational store for the
+  # application schema and OGX runtime state. Always required.
+  - name: pgvector
+    version: 0.5.9
+    repository: https://rh-ai-quickstart.github.io/ai-architecture-charts
+  # S4 object storage — holds the trained model artifacts handed from the
+  # training Jobs to the KServe InferenceServices. Always required.
+  - name: aws-compatible-storage
+    version: 0.2.0
+    repository: https://rh-ai-quickstart.github.io/ai-architecture-charts
+    condition: aws-compatible-storage.enabled
+  # vLLM serving of Llama 3.1 8B Instruct for agent reasoning.
+  - name: llm-service
+    version: 0.5.13
+    repository: https://rh-ai-quickstart.github.io/ai-architecture-charts
+    condition: llm-service.enabled
+  # OGX agent runtime — the OpenAI-compatible endpoint the backend's
+  # client-side tool-calling loop drives.
+  - name: ogx-ai
+    version: 0.8.7
+    repository: https://rh-ai-quickstart.github.io/ai-architecture-charts
+    condition: ogx-ai.enabled

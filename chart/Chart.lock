@@ -1,0 +1,15 @@
+dependencies:
+- name: pgvector
+  repository: https://rh-ai-quickstart.github.io/ai-architecture-charts
+  version: 0.5.9
+- name: aws-compatible-storage
+  repository: https://rh-ai-quickstart.github.io/ai-architecture-charts
+  version: 0.2.0
+- name: llm-service
+  repository: https://rh-ai-quickstart.github.io/ai-architecture-charts
+  version: 0.5.13
+- name: ogx-ai
+  repository: https://rh-ai-quickstart.github.io/ai-architecture-charts
+  version: 0.8.7
+digest: sha256:93e96c18b3ecc9d1ca60cc91e3802cf0ee69f51ab6a58570b327dc6fa94e3f23
+generated: "2026-12-08T14:41:05.533104281+02:00"

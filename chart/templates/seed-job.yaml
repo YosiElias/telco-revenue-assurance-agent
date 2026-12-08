@@ -1,0 +1,60 @@
+{{- $component := "seed" }}
+# Seed Job: loads the deterministic synthetic store (~1.2M rows) through
+# packages/datagen. Hook weight 20 runs it after the migration Job (10) —
+# the entrypoint's bounded schema-readiness wait (alembic_version /
+# information_schema, not bare connectivity) is the real gate. backoffLimit 0
+# because the entrypoint owns bounded retries itself.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-%s" (include "telco.fullname" .) $component }}
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" $component) | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "20"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        {{- include "telco.selectorLabels" (dict "Chart" .Chart "Release" .Release "component" $component) | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: datagen
+          image: "{{ .Values.datagen.image.repository }}:{{ .Values.datagen.image.tag }}"
+          imagePullPolicy: {{ .Values.datagen.image.pullPolicy }}
+          command:
+            - /app/.venv/bin/python
+            - -m
+            - datagen
+          env:
+            # Generation configuration — the config-hash half of the seed
+            # marker's idempotency decision.
+            - name: DATAGEN_SEED
+              value: {{ .Values.datagen.seed | quote }}
+            - name: QOE_CHURN_COUPLING
+              value: {{ .Values.datagen.qoeChurnCoupling | quote }}
+            - name: CHURN_DATASET
+              value: {{ .Values.datagen.churnDataset | quote }}
+            - name: RAFM_DATASET
+              value: {{ .Values.datagen.rafmDataset | quote }}
+            - name: STARLINK_DATASET
+              value: {{ .Values.datagen.starlinkDataset | quote }}
+            - name: DATAGEN_MAX_TX_PER_CUSTOMER
+              value: {{ .Values.datagen.maxTxPerCustomer | quote }}
+            # PostgreSQL via the shared db env template (secretKeyRef).
+            {{- include "telco.dbEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.datagen.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]

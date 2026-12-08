@@ -1,0 +1,20 @@
+# Exact model-stack versions shared by the churn/fraud training images and the
+# mlserver-sklearn serving image.
+#
+# The serving image must unpickle artifacts written by the training images, so
+# the scikit-learn / imbalanced-learn / lightgbm / numpy / pandas / joblib
+# versions are pinned once here and installed identically in every image that
+# touches a model artifact (fraud-ac-2: the build check compares these pins
+# across the two images). Every pin also satisfies the >= floors declared by
+# the vendored Telco-AIX requirements files, so the churn notebook's
+# `%pip install -r requirements.txt` cell stays a no-op at Job runtime.
+#
+# These versions resolve together on Python 3.12 (the training and serving
+# Python); numpy 2.5.x requires >=3.12, which is why the serving image is built
+# on ubi9/python-312 rather than the seldonio/mlserver image's Python 3.10.
+scikit-learn==1.9.1
+imbalanced-learn==0.14.2
+lightgbm==4.7.0
+numpy==2.5.5
+pandas==3.1.2
+joblib==1.6.0

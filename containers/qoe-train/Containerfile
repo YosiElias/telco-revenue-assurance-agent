@@ -1,0 +1,38 @@
+# QoE training image — runs the vendored Starlink notebook at Job runtime
+# against the committed starlink_data.csv, then publishes the artifact trio
+# to S4.
+#
+# The starlink dependency surface for training: CPU torch wheels (the
+# notebook's %pip cell is commented out upstream, so nothing reinstalls at
+# runtime), accelerate for the Accelerator-driven loop, the pinned model
+# stack matching the serving image, and jupyter/nbconvert as the notebook
+# executor.
+#
+# Build from the repository root:
+#   podman build -f containers/qoe-train/Containerfile --ignorefile containers/build-context.ignore \
+#     -t quay.io/rh-ai-quickstart/telco-revenue-assurance-agent-qoe-train:0.1.0 .
+FROM registry.access.redhat.com/ubi9/python-312:latest
+USER root
+
+COPY containers/pinned-model-deps.txt /tmp/pinned-model-deps.txt
+RUN pip3 install --no-cache-dir \
+      --index-url https://download.pytorch.org/whl/cpu \
+      --extra-index-url https://pypi.org/simple \
+      torch==2.15.0 \
+      accelerate==1.16.0 \
+    && pip3 install --no-cache-dir \
+      jupyter nbconvert \
+      boto3 \
+      -r /tmp/pinned-model-deps.txt \
+    && rm -f /tmp/pinned-model-deps.txt
+
+# Vendored experiment sources (read-only, including the committed training
+# data) and the publish step.
+COPY vendor/telco-aix/starlink/ /opt/telco-aix/starlink/
+COPY containers/qoe-train/publish.py /opt/publish/publish.py
+
+# The Job copies the experiment into its writable workspace, then runs:
+#   jupyter nbconvert --to notebook --execute starlink_model.ipynb
+#   python /opt/publish/publish.py --models-dir models ...
+WORKDIR /work
+USER 1001

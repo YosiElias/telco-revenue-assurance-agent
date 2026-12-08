@@ -1,0 +1,148 @@
+{{- $component := "api" }}
+{{- $labels := include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" $component) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-%s" (include "telco.fullname" .) $component }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  replicas: {{ .Values.api.replicas }}
+  selector:
+    matchLabels:
+      {{- include "telco.selectorLabels" (dict "Chart" .Chart "Release" .Release "component" $component) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "telco.selectorLabels" (dict "Chart" .Chart "Release" .Release "component" $component) | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "telco.api.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.auth.enabled }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: "{{ .Values.api.image.repository }}:{{ .Values.api.image.tag }}"
+          imagePullPolicy: {{ .Values.api.image.pullPolicy }}
+          # The app factory validates settings at startup; uvicorn serves it.
+          command:
+            - /app/.venv/bin/python
+            - -m
+            - uvicorn
+            - api.main:create_app
+            - --factory
+            - --host
+            - 0.0.0.0
+            - --port
+            - {{ .Values.api.service.port | quote }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.api.service.port }}
+              protocol: TCP
+          env:
+            # OGX (agent orchestration) — the backend owns the tool loop.
+            - name: OGX_BASE_URL
+              value: {{ .Values.api.ogx.baseUrl | quote }}
+            - name: OGX_API_KEY
+              value: {{ .Values.api.ogx.apiKey | quote }}
+            - name: AGENT_MODEL_ID
+              value: {{ .Values.api.ogx.modelId | quote }}
+            # Agent loop bounds (api-http contract's timeout chain).
+            - name: LLM_TIMEOUT_SECONDS
+              value: {{ .Values.api.agent.llmTimeoutSeconds | quote }}
+            - name: AGENT_MAX_ITERATIONS
+              value: {{ .Values.api.agent.maxIterations | quote }}
+            - name: AGENT_TURN_DEADLINE_SECONDS
+              value: {{ .Values.api.agent.turnDeadlineSeconds | quote }}
+            - name: SCORING_BATCH_SIZE
+              value: {{ .Values.api.agent.scoringBatchSize | quote }}
+            - name: TOOL_RESULT_MAX_ROWS
+              value: {{ .Values.api.agent.toolResultMaxRows | quote }}
+            - name: TOOL_RESULT_MAX_CHARS
+              value: {{ .Values.api.agent.toolResultMaxChars | quote }}
+            # Prediction tools (KServe predictors, RawDeployment port 80).
+            - name: CHURN_INFERENCE_URL
+              value: {{ .Values.api.predictions.churnUrl | quote }}
+            - name: FRAUD_INFERENCE_URL
+              value: {{ .Values.api.predictions.fraudUrl | quote }}
+            - name: QOE_INFERENCE_URL
+              value: {{ .Values.api.predictions.qoeUrl | quote }}
+            - name: PREDICTION_TIMEOUT_SECONDS
+              value: {{ .Values.api.predictions.timeoutSeconds | quote }}
+            - name: PREDICTION_CACHE_TTL_SECONDS
+              value: {{ .Values.api.predictions.cacheTtlSeconds | quote }}
+            - name: PREDICTION_CACHE_MAX_ENTRIES
+              value: {{ .Values.api.predictions.cacheMaxEntries | quote }}
+            - name: MODEL_SERVING_VERSION
+              value: {{ .Values.api.predictions.servingVersion | quote }}
+            # PostgreSQL via the shared db env template (secretKeyRef).
+            {{- include "telco.dbEnv" . | nindent 12 }}
+          readinessProbe:
+            # Bounded DB + OGX health: stays unready (never killed) while
+            # the LLM weights download — OGX gates on the model endpoint.
+            httpGet:
+              path: /api/v1/health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            # Process liveness only: /api/v1/health returns 503 while OGX is
+            # still waiting on the model, and a 503-based liveness probe
+            # would restart-loop the pod through the whole weight download.
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+        {{- if .Values.auth.enabled }}
+        # Frontend -> Backend boundary: OAuth2 with RHOAI authentication at
+        # the platform layer. Plain HTTP behind the edge Route; identity
+        # arrives at the app as forwarded headers. No auth code in packages.
+        - name: oauth-proxy
+          image: {{ .Values.auth.oauthProxy.image }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - --http-address=:{{ .Values.auth.oauthProxy.port }}
+            - --https-address=
+            - --provider=openshift
+            - --openshift-service-account={{ include "telco.api.serviceAccountName" . }}
+            - --upstream=http://127.0.0.1:{{ .Values.api.service.port }}
+            # >= 300s: synchronous chat turns must survive the proxy (the
+            # edge Route carries 600s, the browser aborts at 300s).
+            - --upstream-timeout={{ .Values.auth.oauthProxy.upstreamTimeoutSeconds }}s
+            - --proxy-prefix={{ .Values.auth.oauthProxy.proxyPrefix }}
+            - --cookie-secret=$(OAUTH_COOKIE_SECRET)
+            # The edge Route terminates TLS; cookies cross it in plaintext.
+            - --cookie-secure=false
+            - --email-domain=*
+          env:
+            - name: OAUTH_COOKIE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "telco.authCookie.secretName" . }}
+                  key: cookie-secret
+          ports:
+            - name: oauth-proxy
+              containerPort: {{ .Values.auth.oauthProxy.port }}
+              protocol: TCP
+          resources:
+            {{- toYaml .Values.auth.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+        {{- end }}

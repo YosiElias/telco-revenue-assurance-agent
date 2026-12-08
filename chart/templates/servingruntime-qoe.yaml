@@ -1,0 +1,49 @@
+{{- if .Values.qoe.enabled }}
+# Custom Flask ServingRuntime for the Starlink QoE predictor: the
+# experiment's app (containers/qoe-serve) instead of MLServer — the artifact
+# is a PyTorch state_dict that cannot ride MLServer without TorchScript/ONNX
+# conversion (which would be new server packaging).
+#
+# The container is named kserve-container, its declared containerPort equals
+# the PORT env, and the readinessProbe hits /health so the pod is Ready only
+# when the model trio is loaded. KServe RawDeployment still exposes the
+# predictor Service on port 80 targeting this containerPort.
+apiVersion: serving.kserve.io/v1alpha1
+kind: ServingRuntime
+metadata:
+  name: qoe-starlink
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "model-serving") | nindent 4 }}
+spec:
+  supportedModelFormats:
+    - name: qoe-starlink
+      autoSelect: false
+  multiModel: false
+  protocolVersions:
+    - v1
+  containers:
+    - name: kserve-container
+      image: "{{ .Values.qoe.serveImage.repository }}:{{ .Values.qoe.serveImage.tag }}"
+      command:
+        - python
+        - app.py
+      env:
+        - name: PORT
+          value: {{ .Values.qoe.servingPort | quote }}
+        # Populated by the storage initializer from s3://models/qoe.
+        - name: MODEL_DIR
+          value: /mnt/models
+      ports:
+        - containerPort: {{ .Values.qoe.servingPort }}
+          protocol: TCP
+      readinessProbe:
+        httpGet:
+          path: /health
+          port: {{ .Values.qoe.servingPort }}
+        initialDelaySeconds: 5
+        periodSeconds: 10
+        timeoutSeconds: 3
+        failureThreshold: 30
+      resources:
+        {{- toYaml .Values.qoe.servingResources | nindent 8 }}
+{{- end }}

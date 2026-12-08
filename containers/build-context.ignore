@@ -1,0 +1,25 @@
+# Shared build-context exclusions for every image built from the repo root
+# (passed to `podman build --ignorefile containers/build-context.ignore` —
+# the repo root itself stays untouched). Keeps local dev artifacts (the
+# workspace .venv, pnpm node_modules, built UI dist, caches) out of every
+# image context; images copy only committed sources.
+.git
+.venv
+**/.venv
+node_modules
+**/node_modules
+.pnpm-bootstrap
+.pnpm-store
+**/.pnpm-store
+.turbo
+**/.turbo
+**/__pycache__
+**/*.pyc
+.pytest_cache
+**/.pytest_cache
+.ruff_cache
+.mypy_cache
+.tmp
+**/dist
+docs
+.qs-factory

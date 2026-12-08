@@ -1,0 +1,12 @@
+# ServiceAccount every storageUri-based InferenceService runs under. Its
+# secrets list references the KServe S3-annotated credentials Secret — the
+# credential path the storage initializer resolves when pulling
+# s3://model artifacts at predictor pod start.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "telco.modelServing.serviceAccountName" . }}
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "model-serving") | nindent 4 }}
+secrets:
+  - name: {{ include "telco.storage.secretName" . }}

@@ -1,0 +1,65 @@
+# Analyst UI image — React/Vite SPA served by nginx.
+#
+# Multi-stage, UBI bases only. The builder installs the pinned pnpm from the
+# workspace's packageManager field (the ubi9/nodejs-22 image ships no
+# corepack), installs workspace dependencies from the committed lockfile at
+# the monorepo root, and builds the ui package (tsc && vite build). The
+# runtime serves the built dist/ on 8080 behind the app-owned nginx template
+# (packages/ui/nginx/default.conf.template), rendered at container start by
+# nginx-entrypoint.sh with API_UPSTREAM substituted.
+#
+# Arbitrary-UID fixes for the restricted SCC (no explicit UID/GID, chgrp 0 +
+# group-writable nginx state dirs, PID under /var/run/nginx) and a curl
+# healthcheck on / (the image ships curl, not wget).
+#
+# Build from the repository root:
+#   podman build -f containers/ui/Containerfile --ignorefile containers/build-context.ignore \
+#     -t quay.io/rh-ai-quickstart/telco-revenue-assurance-agent-ui:0.1.0 .
+FROM registry.access.redhat.com/ubi9/nodejs-22:latest AS builder
+USER root
+WORKDIR /app
+
+# pnpm at the version pinned by the root package.json (packageManager field);
+# the nodejs-22 UBI image ships node + npm but no corepack.
+RUN npm install -g pnpm@10.34.9
+
+# Layer cache: workspace manifests + lockfile first, then sources.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
+COPY packages/ ./packages/
+RUN pnpm install --frozen-lockfile
+
+# Build the UI (tsc && vite build) — outputs packages/ui/dist.
+RUN pnpm --filter ui build
+
+# --- Runtime -----------------------------------------------------------------
+FROM registry.access.redhat.com/ubi9/nginx-120:latest
+USER root
+
+# Static assets from the builder; the app-owned nginx template plus this
+# image's main config and entrypoint.
+COPY --from=builder /app/packages/ui/dist /usr/share/nginx/html
+COPY containers/ui/nginx.conf /etc/nginx/nginx.conf
+COPY containers/ui/nginx-entrypoint.sh /usr/local/bin/nginx-entrypoint
+COPY packages/ui/nginx/default.conf.template /etc/nginx/templates/default.conf.template
+
+# Remove any stock server config; ours is rendered into conf.d at start.
+RUN rm -f /etc/nginx/conf.d/default.conf /opt/app-root/etc/nginx.d/*.conf 2>/dev/null || true
+
+# OpenShift arbitrary-UID fixes: group 0 owns every directory the process
+# writes to (rendered config, temp/cache dirs, logs, PID) with group
+# read+write. The sclorg image's writable nginx paths are /var/lib/nginx
+# (temp files; the Docker-Hub nginx layout would use /var/cache/nginx) and
+# /var/log/nginx; the PID is rewritten to /var/run/nginx/nginx.pid by
+# containers/ui/nginx.conf.
+RUN chmod +x /usr/local/bin/nginx-entrypoint \
+    && mkdir -p /var/run/nginx /var/lib/nginx/tmp \
+    && chgrp -R 0 /var/lib/nginx /var/log/nginx /etc/nginx/conf.d /var/run/nginx \
+    && chmod -R g+rwx /var/lib/nginx /var/log/nginx /etc/nginx/conf.d /var/run/nginx
+
+USER 1001
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+    CMD curl -sf -o /dev/null http://127.0.0.1:8080/ || exit 1
+
+ENTRYPOINT ["/usr/local/bin/nginx-entrypoint"]

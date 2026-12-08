@@ -1,0 +1,79 @@
+{{- $component := "churn-train" }}
+{{- if .Values.churn.enabled }}
+# Churn training + publish Job (hook weight 30, before the ISVC hooks at
+# 40): runs the vendored Telco-AIX notebook via nbconvert AT JOB RUNTIME
+# against the notebook's OWN generated data — never the analytical store —
+# then unwraps and publishes the LightGBM artifact to
+# s3://<bucket>/churn-lgbm with byte-verified upload. The experiment sources
+# are copied into the writable workspace because the notebook writes
+# data/ and models/ relative to its working directory.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-%s" (include "telco.fullname" .) $component }}
+  labels:
+    {{- include "telco.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" $component) | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "30"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: {{ .Values.churn.job.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.churn.job.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "telco.selectorLabels" (dict "Chart" .Chart "Release" .Release "component" $component) | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: churn-train
+          image: "{{ .Values.churn.image.repository }}:{{ .Values.churn.image.tag }}"
+          imagePullPolicy: {{ .Values.churn.image.pullPolicy }}
+          workingDir: /work
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              cp -r /opt/telco-aix/churn/. /work/
+              mkdir -p data models staging
+              # The notebook's %pip cell is a no-op: the image satisfies the
+              # vendored requirements at build time. HOME=/tmp keeps pip's
+              # and jupyter's scratch writes off the read-only image tree.
+              jupyter nbconvert \
+                --to notebook \
+                --execute 02-telco-churn-model-training.ipynb \
+                --output executed-02-telco-churn-model-training.ipynb
+              # Promote ONLY the LightGBM artifact (the notebook also saves
+              # a BRFC baseline that must not reach the S4 prefix).
+              python /opt/publish/publish.py \
+                --model-input models/customer_churn_prediction_model_lgbm.pkl \
+                --name churn-lgbm \
+                --bucket {{ .Values.modelServing.bucket }} \
+                --prefix churn-lgbm \
+                --staging staging/churn-lgbm
+          env:
+            - name: HOME
+              value: /tmp
+            {{- include "telco.storageEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.churn.job.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: workspace
+              mountPath: /work
+      volumes:
+        - name: workspace
+          emptyDir:
+            # The notebook's generated ~1M-row CSV plus the trained models.
+            sizeLimit: 10Gi
+{{- end }}
