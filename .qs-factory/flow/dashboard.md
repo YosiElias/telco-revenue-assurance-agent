@@ -13,32 +13,34 @@ skills:
   rh-qs-scaffold:
     status: pending
   rh-qs-implement:
-    status: pending
+    status: done
+    completed_at: '2026-12-08T16:21:25'
+    outputs_verified: true
   rh-qs-deploy:
+    status: pending
+  rh-qs-debug-and-deploy:
     status: pending
   rh-qs-document:
     status: pending
-  rh-qs-ship:
-    status: pending
 ---
 
-<img src="../../../core/assets/dashboard-banner.svg" alt="Quickstart Factory — Red Hat OpenShift AI" width="100%"/>
+<img src="https://raw.githubusercontent.com/rh-ai-quickstart/quickstart-factory/main/core/assets/dashboard-banner.svg" alt="Quickstart Factory — Red Hat OpenShift AI" width="100%"/>
 
 # Pipeline Dashboard — telco-revenue-assurance-agent
 
-> Last updated: 2026-09-23 13:23:40
+> Last updated: 2026-12-08 16:21:25
 
-`███████░░░░░░░░░░░░░░░░░` 29% (2/7 steps)
+`██████████░░░░░░░░░░░░░░` 43% (3/7 steps)
 
 ## 🔀 Pipeline Flow
 
 ```mermaid
 flowchart LR
-    A["rh-qs-discovery"] --> B["rh-qs-architect"] --> C["rh-qs-scaffold"] --> D["rh-qs-implement"] --> E["rh-qs-deploy"] --> F["rh-qs-document"] --> G["rh-qs-ship"]
+    A["rh-qs-discovery"] --> B["rh-qs-architect"] --> C["rh-qs-scaffold"] --> D["rh-qs-implement"] --> E["rh-qs-deploy"] --> F["rh-qs-debug-and-deploy"] --> G["rh-qs-document"]
     style A fill:#d4a017,color:#fff,stroke:#b8860b
     style B fill:#2ea44f,color:#fff,stroke:#1a7f37
     style C fill:#e0e0e0,color:#333,stroke:#bbb
-    style D fill:#e0e0e0,color:#333,stroke:#bbb
+    style D fill:#2ea44f,color:#fff,stroke:#1a7f37
     style E fill:#e0e0e0,color:#333,stroke:#bbb
     style F fill:#e0e0e0,color:#333,stroke:#bbb
     style G fill:#e0e0e0,color:#333,stroke:#bbb
@@ -48,29 +50,29 @@ flowchart LR
 
 | # | Step | Status | Output | Completed |
 |---|------|--------|--------|-----------|
-| 1 | rh-qs-discovery | ⚠️ done | [prd.md](../../../.rhoai-qs/telco-revenue-assurance-agent/prds/prd.md) (Output not found! Verify outputs manually) | 2026-09-17T13:55:52 |
-| 2 | rh-qs-architect | ✅ done | [architecture-spec.yaml](../../../.rhoai-qs/telco-revenue-assurance-agent/designs/architecture-spec.yaml) | 2026-09-23T13:23:40 |
+| 1 | rh-qs-discovery | ⚠️ done | [prd.md](../prds/prd.md) (Output not found! Verify outputs manually) | 2026-09-17T13:55:52 |
+| 2 | rh-qs-architect | ✅ done | [architecture-spec.yaml](../designs/architecture-spec.yaml) | 2026-09-23T13:23:40 |
 | 3 | rh-qs-scaffold | ⏳ pending | — | — |
-| 4 | rh-qs-implement | ⏳ pending | — | — |
+| 4 | rh-qs-implement | ✅ done | [implementation-manifest.yaml](../pipeline/implementation-manifest.yaml) | 2026-12-08T16:21:25 |
 | 5 | rh-qs-deploy | ⏳ pending | — | — |
-| 6 | rh-qs-document | ⏳ pending | — | — |
-| 7 | rh-qs-ship | ⏳ pending | — | — |
+| 6 | rh-qs-debug-and-deploy | ⏳ pending | — | — |
+| 7 | rh-qs-document | ⏳ pending | — | — |
 
 ---
 
-## ⚠️ Review Before Continuing — rh-qs-architect
+## ⚠️ Review Before Continuing — rh-qs-implement
 
-- architecture-spec.yaml exists at [.rhoai-qs/telco-revenue-assurance-agent/designs/architecture-spec.yaml](../../../.rhoai-qs/telco-revenue-assurance-agent/designs/architecture-spec.yaml) with all required sections filled in
-- Review content: technology_stack complete, component BOM matches PRD, integration_patterns cover non-obvious protocols/flows/security boundaries, chart versions pinned, testing_strategy defined, dependencies include content_hash
-- architecture-diagram.mmd exists at [.rhoai-qs/telco-revenue-assurance-agent/designs/architecture-diagram.mmd](../../../.rhoai-qs/telco-revenue-assurance-agent/designs/architecture-diagram.mmd) and matches components
-- Recommend getting a peer engineer review on the architecture spec before continuing
+- implementation-manifest.yaml exists in [.rhoai-qs/telco-revenue-assurance-agent/.qs-factory/pipeline/implementation-manifest.yaml](../pipeline/implementation-manifest.yaml)
+- make lint && make test pass with zero failures
+- Review content: all endpoints implemented, no placeholders, no hardcoded secrets
+- Recommend getting a peer engineer review on the implementation before continuing
 
 ---
 
 ## ▶️ Next Step
 
-**rh-qs-scaffold** — Scaffold a new AI Quickstart GitHub repo with CI/CD, linting, testing frameworks, monorepo structure, and Makefile targets
+**rh-qs-deploy** — Deploy configuration — wires ai-architecture-charts Helm subcharts, compose.yml for local dev, Containerfiles, and Makefile deploy targets
 
 ```
-/rh-qs-scaffold qs-name=telco-revenue-assurance-agent
+/rh-qs-deploy qs-name=telco-revenue-assurance-agent
 ```
