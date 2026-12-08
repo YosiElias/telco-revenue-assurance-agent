@@ -27,11 +27,16 @@ PNPM_BOOTSTRAP := $(PNPM_BOOTSTRAP_DIR)/node_modules/.bin/pnpm
 # Prefer a pnpm on PATH; fall back to the private bootstrap copy `make setup`
 # installs under .pnpm-bootstrap/ (gitignored) when pnpm is absent.
 PNPM ?= $(shell command -v pnpm 2>/dev/null || printf '%s' $(PNPM_BOOTSTRAP))
+# Bin dir of the pnpm binary $(PNPM) resolves to, absolute so it stays valid
+# after any `cd` inside a recipe. Turbo spawns package scripts through the
+# packageManager binary, which it resolves from PATH — so when pnpm exists
+# only as the private bootstrap copy, its bin dir must be on PATH for every
+# recipe that invokes pnpm/turbo. Exported to all recipe shells below.
+PNPM_BIN_DIR := $(abspath $(dir $(PNPM)))
+export PATH := $(PNPM_BIN_DIR):$(PATH)
 
 RUFF_CONFIG := packages/configs/ruff.toml
 MYPY_CONFIG := packages/configs/pyproject.toml
-PRETTIER_CONFIG := packages/configs/.prettierrc.json
-GENERATED_SCRATCH := .tmp/generated-check
 SECRET_RENDERED := .tmp/verify-secrets-rendered.yaml
 
 # Forbidden strings from the implementation spec. This Makefile is excluded
@@ -74,15 +79,23 @@ test: ## Run unit and contract tests across the workspace
 db-upgrade: ## Apply the database schema migrations (bounded wait, then alembic upgrade head)
 	$(UV) run --package data python -m data.migrate
 
+# Regenerates the UI's committed API types from the frozen contract and
+# requires a zero diff, mirroring the ui package's `generate:api` script
+# (same generator, same shared prettier config) but into scratch space —
+# the candidate file is never rewritten. The scratch dir is created by
+# mktemp OUTSIDE the repo: prettier silently skips gitignored paths, so an
+# in-repo scratch dir under a gitignored path would never be normalized.
+# Steps are chained with && inside one shell so any failure fails the target.
 check-generated: ## Regenerate UI types from contracts/openapi.yaml and diff (zero diff required)
 	@if [ ! -f packages/ui/src/api/types.ts ]; then \
 		echo "check-generated: no committed generated interfaces yet (packages/ui not built); nothing to compare"; \
 	else \
-		mkdir -p $(GENERATED_SCRATCH); \
-		$(PNPM) --filter ./packages/ui exec openapi-typescript contracts/openapi.yaml --output $(GENERATED_SCRATCH)/types.ts; \
-		$(PNPM) exec prettier --config $(PRETTIER_CONFIG) --write $(GENERATED_SCRATCH)/types.ts; \
-		diff -u packages/ui/src/api/types.ts $(GENERATED_SCRATCH)/types.ts; \
-		rm -rf $(GENERATED_SCRATCH); \
+		scratch=$$(mktemp -d) && \
+		trap 'rm -rf "$$scratch"' EXIT && \
+		cd packages/ui && \
+		./node_modules/.bin/openapi-typescript ../../contracts/openapi.yaml --output "$$scratch/types.ts" && \
+		./node_modules/.bin/prettier --config ../configs/.prettierrc.json --write "$$scratch/types.ts" && \
+		diff -u src/api/types.ts "$$scratch/types.ts" && \
 		echo "check-generated: committed UI types match contracts/openapi.yaml"; \
 	fi
 
