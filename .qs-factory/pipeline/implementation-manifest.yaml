@@ -1,0 +1,554 @@
+spec_version: 1
+quickstart_name: 'Telco Revenue Assurance Agent: Quality, Churn & Fraud Insights'
+slug: telco-revenue-assurance-agent
+skill: rh-qs-implement
+created_at: '2026-12-08T16:06:58Z'
+
+# A record of what was actually built, verified at commit 9b0c51ed (branch
+# qs-factory/implement-telco-revenue-assurance-agent-8289649e, clean tree).
+
+packages:
+  api:
+    endpoints:
+      - method: POST
+        path: /api/v1/chat/sessions
+        description: Create a chat session
+        request_schema: null
+        response_schema: ChatSession
+      - method: GET
+        path: /api/v1/chat/sessions
+        description: List chat sessions
+        request_schema: null
+        response_schema: ChatSession[]
+      - method: GET
+        path: /api/v1/chat/sessions/{session_id}
+        description: Fetch one session with its messages
+        request_schema: null
+        response_schema: ChatSessionDetail
+      - method: POST
+        path: /api/v1/chat/sessions/{session_id}/messages
+        description: Run one synchronous agent turn (tool-calling loop, 280s server deadline)
+        request_schema: ChatTurnRequest
+        response_schema: ChatTurnResponse
+      - method: GET
+        path: /api/v1/health
+        description: Liveness/readiness probe with bounded DB and OGX checks
+        request_schema: null
+        response_schema: HealthStatus
+      - method: GET
+        path: /api/v1/metrics/summary
+        description: Dashboard summary metrics (churn rate, fraud count, QoE by region)
+        request_schema: null
+        response_schema: MetricsSummary
+      - method: POST
+        path: /api/v1/scoring/runs
+        description: Enqueue an on-demand scoring run (background job, 202)
+        request_schema: null
+        response_schema: ScoringRunCreated
+      - method: GET
+        path: /api/v1/scoring/runs
+        description: List scoring runs
+        request_schema: null
+        response_schema: ScoringRun[]
+      - method: GET
+        path: /api/v1/scoring/runs/{run_id}
+        description: Scoring run detail with per-model results
+        request_schema: null
+        response_schema: ScoringRunDetail
+    services:
+      - name: agent_loop
+        file: packages/api/src/api/agent/loop.py
+        description: Client-side tool-calling loop against OGX (iteration cap, same-tool detector, history windowing, turn deadline)
+      - name: llm_client
+        file: packages/api/src/api/agent/llm_client.py
+        description: OGX OpenAI-compatible chat.completions client with model-id candidate fallback
+      - name: tool_registration
+        file: packages/api/src/api/agent/tools.py
+        description: Bounded tool registry exposing the three prediction tools and the structured data fetch with lightweight references
+      - name: scoring_runner
+        file: packages/api/src/api/scoring/runner.py
+        description: On-demand scoring as an in-process background job with PostgreSQL-persisted progress
+    env_vars:
+      - name: OGX_BASE_URL
+        description: OGX OpenAI-compatible endpoint (client normalizes to end at /v1)
+        example: http://ogx-ai:8321/v1
+      - name: OGX_API_KEY
+        description: Bearer token for OGX (run-config registers "fake" in-cluster; not a credential)
+        example: fake
+      - name: AGENT_MODEL_ID
+        description: Model id candidate order for the OGX fallback
+        example: llama-3-1-8b-instruct/meta-llama/Llama-3.1-8B-Instruct
+      - name: LLM_TIMEOUT_SECONDS
+        description: Per chat.completions call timeout
+        example: "180"
+      - name: AGENT_MAX_ITERATIONS
+        description: Tool-loop iteration cap
+        example: "20"
+      - name: AGENT_TURN_DEADLINE_SECONDS
+        description: Server-side turn deadline returning a graceful truncated response
+        example: "280"
+      - name: SCORING_BATCH_SIZE
+        description: Customers per scoring batch
+        example: "500"
+      - name: TOOL_RESULT_MAX_ROWS
+        description: Row cap for the data-fetch tool result
+        example: "5000"
+      - name: TOOL_RESULT_MAX_CHARS
+        description: Character cap for tool results bound into the loop
+        example: "8000"
+
+  ui:
+    routes:
+      - path: /
+        component: DashboardRoute
+        description: Analyst dashboard (summary metrics, scoring runs, regional QoE)
+      - path: /chat
+        component: ChatRoute
+        description: Synchronous chat with the revenue-assurance agent
+    env_vars:
+      - name: API_UPSTREAM
+        description: Backend origin the nginx /api/ proxy targets (always set by Helm)
+        example: http://telco-revenue-assurance-agent-api:8080
+      - name: VITE_CHAT_MAX_LENGTH
+        description: Build-time display hint for the chat input bound (server enforces the contract limit)
+        example: "8000"
+
+  data:
+    services:
+      - name: data_service
+        file: packages/data/src/data/service.py
+        description: Public data API (field-projected fetches, latest-cycle churn projection, aggregates, scoring/chat persistence)
+      - name: database_manager
+        file: packages/data/src/data/database.py
+        description: SQLAlchemy engine/session pool with statement timeout and bounded health check
+      - name: migrate
+        file: packages/data/src/data/migrate.py
+        description: Alembic upgrade entrypoint run by the migration Job (bounded DB readiness wait)
+      - name: filters
+        file: packages/data/src/data/filters.py
+        description: Validated filter parsing for the data API (unknown names fail as validation errors)
+    db_models:
+      - name: Customer
+        file: packages/data/src/data/models.py
+        table: customers
+        fields: [id, CustomerID, BillingCycleStart, BillingCycleEnd, PaymentDueDate, LastInteractionDate, PaymentStatus, PrimaryIssueType, SupportChannel, TotalBillAmount, Churn, latitude, longitude, region, season, weather, plan_type, dollar_weight]
+      - name: Transaction
+        file: packages/data/src/data/models.py
+        table: transactions
+        fields: [id, customer_id, Call_Duration, Data_Usage, Sms_Count, Roaming_Indicator, Mobile_Wallet_Use, Cost, Pin_Issues, Location_Distance, Avg_Call_Duration, Avg_Data_Usage, Avg_Cost, Plan_Type, Fraud]
+      - name: ChatSession
+        file: packages/data/src/data/models.py
+        table: chat_sessions
+        fields: [id, title, created_at, updated_at]
+      - name: ChatMessage
+        file: packages/data/src/data/models.py
+        table: chat_messages
+        fields: [id, session_id, position, role, content, tool_name, created_at]
+      - name: ScoringRun
+        file: packages/data/src/data/models.py
+        table: scoring_runs
+        fields: [id, status, created_at, started_at, finished_at, total_customers, processed_customers, failed_customers, error]
+      - name: Prediction
+        file: packages/data/src/data/models.py
+        table: predictions
+        fields: [id, run_id, model, customer_id, transaction_id, label, score, created_at]
+      - name: SeedMarker
+        file: packages/data/src/data/models.py
+        table: seed_marker
+        fields: [id, generator_version, config_hash, seeded_at]
+    env_vars:
+      - name: POSTGRES_HOST
+        description: PostgreSQL host (secretKeyRef from the pgvector Secret)
+        example: pgvector
+      - name: POSTGRES_PORT
+        description: PostgreSQL port
+        example: "5432"
+      - name: POSTGRES_DB
+        description: Database name
+        example: telco
+      - name: POSTGRES_USER
+        description: Database user (pgvector Secret key user)
+        example: app
+      - name: POSTGRES_PASSWORD
+        description: Database password (pgvector Secret key password)
+        example: set-at-install
+      - name: DB_POOL_SIZE
+        description: Connection pool size (pool budget 48 across consumers vs max_connections 200)
+        example: "8"
+      - name: DB_MAX_OVERFLOW
+        description: Pool overflow bound
+        example: "8"
+      - name: DB_STATEMENT_TIMEOUT
+        description: Per-statement timeout in milliseconds
+        example: "60000"
+      - name: EXPECTED_MIGRATION_VERSION
+        description: Alembic revision consumers gate on before first use
+        example: "001"
+
+  predictions:
+    services:
+      - name: churn_tool
+        file: packages/predictions/src/predictions/churn.py
+        description: predict_churn — KServe V2 protocol mapping, features.json reindex, P(churn) = index i*2+1
+      - name: fraud_tool
+        file: packages/predictions/src/predictions/fraud.py
+        description: predict_fraud — V2 mapping with positional reindex and predict_proba extraction
+      - name: qoe_tool
+        file: packages/predictions/src/predictions/qoe.py
+        description: predict_qoe — Flask /predict schema over the custom ServingRuntime
+      - name: prediction_cache
+        file: packages/predictions/src/predictions/cache.py
+        description: TTL/bounded cache keyed by arguments + MODEL_SERVING_VERSION (retrain invalidates)
+      - name: batch_runtime
+        file: packages/predictions/src/predictions/runtime.py
+        description: Order-preserving batch execution with in-place error slots and shared httpx lifecycle
+      - name: v2_protocol
+        file: packages/predictions/src/predictions/v2.py
+        description: KServe V2 dataplane request/response shaping
+    env_vars:
+      - name: CHURN_INFERENCE_URL
+        description: Churn predictor URL (RawDeployment predictor Service, port 80)
+        example: http://churn-lgbm-predictor:80
+      - name: FRAUD_INFERENCE_URL
+        description: Fraud predictor URL
+        example: http://fraud-rf-predictor:80
+      - name: QOE_INFERENCE_URL
+        description: QoE predictor URL (Flask ServingRuntime)
+        example: http://qoe-starlink-predictor:80
+      - name: PREDICTION_TIMEOUT_SECONDS
+        description: Per-request timeout (no automatic retries; the cache absorbs repeats)
+        example: "30"
+      - name: PREDICTION_CACHE_TTL_SECONDS
+        description: Cache entry TTL
+        example: "3600"
+      - name: PREDICTION_CACHE_MAX_ENTRIES
+        description: Cache entry bound
+        example: "10000"
+      - name: MODEL_SERVING_VERSION
+        description: Serving version in the cache key; bump on retrain to invalidate entries
+        example: "1"
+
+  datagen:
+    services:
+      - name: generator
+        file: packages/datagen/src/datagen/generate.py
+        description: Deterministic synthetic-store generator (regional QoE/churn coupling, seeded)
+      - name: sources
+        file: packages/datagen/src/datagen/sources.py
+        description: Source dataset loader (real churn/RAFM/starlink datasets for feature vocabularies)
+      - name: load
+        file: packages/datagen/src/datagen/load.py
+        description: Idempotent bulk load into the analytical store with seed marker
+    env_vars:
+      - name: DATAGEN_SEED
+        description: Determinism seed (same seed + config hash = same store)
+        example: "42"
+      - name: QOE_CHURN_COUPLING
+        description: Association strength between regional QoE and churn
+        example: "0.5"
+      - name: DATAGEN_MAX_TX_PER_CUSTOMER
+        description: Transaction count bound per customer
+        example: "40"
+      - name: CHURN_DATASET
+        description: Source churn dataset (feature vocabulary)
+        example: Omer1234567/telco-churn-synthetic
+      - name: RAFM_DATASET
+        description: Source RAFM dataset
+        example: fenar/revenue_assurance
+      - name: STARLINK_DATASET
+        description: Source Starlink dataset
+        example: fenar/starlink
+
+  common:
+    services:
+      - name: errors
+        file: packages/common/src/common/errors.py
+        description: Structured error envelope with stable codes (VALIDATION_ERROR, NOT_FOUND, UPSTREAM_UNAVAILABLE, INTERNAL_ERROR)
+      - name: settings_base
+        file: packages/common/src/common/settings.py
+        description: BaseAppSettings — pydantic-settings base (extra=ignore, fail-at-startup)
+      - name: http_shared
+        file: packages/common/src/common/http.py
+        description: Shared HTTP client helpers
+      - name: resilience
+        file: packages/common/src/common/resilience.py
+        description: Shared resilience primitives
+    env_vars: []
+
+# All 9 spec-pinned contracts are byte-identical to the approved content_hash
+# values (re-hashed at 9b0c51ed in Phase 7); errors.md is the unpinned 10th
+# file, enforced through the envelope tests.
+contracts:
+  - id: api-http
+    path: contracts/openapi.yaml
+    content_hash: sha256:9155722825aaa7f43efd6df4f89cc235b6262726dcd50fec5c5f0417f75cba42
+    owner: api
+    provider_verification: passed
+    consumer_verification: passed
+  - id: store-schema
+    path: contracts/schema.sql
+    content_hash: sha256:7886a8958a41ddd205d26e0a49a23e68d260e2ae2c39580e8853111cceb12b4c
+    owner: data
+    provider_verification: passed
+    consumer_verification: passed
+  - id: data-api
+    path: contracts/data-api.md
+    content_hash: sha256:62640dbc83ac26a432e6156bcce495376e54439426884742d8725058072ba308
+    owner: data
+    provider_verification: passed
+    consumer_verification: passed
+  - id: prediction-tools-api
+    path: contracts/prediction-tools-api.md
+    content_hash: sha256:e639da8d7a4e9d53aebbff2a339c254a809193a15651673ddfcd1ad7e41e1c4a
+    owner: predictions
+    provider_verification: passed
+    consumer_verification: passed
+  - id: churn-inference
+    path: contracts/churn-inference.json
+    content_hash: sha256:8fd40aec25e096ec351805a7eea7fcf2b63907ad987eb3b4a131f8788f70a395
+    owner: chart (churn-model-serving)
+    provider_verification: passed
+    consumer_verification: passed
+  - id: fraud-inference
+    path: contracts/fraud-inference.json
+    content_hash: sha256:37fecdb4c5fa8dd4b640d5e04d81f5e4b16fb8bb6572aac6c205bf2b4197dd85
+    owner: chart (fraud-model-serving)
+    provider_verification: passed
+    consumer_verification: passed
+  - id: qoe-inference
+    path: contracts/qoe-inference.json
+    content_hash: sha256:8b55f3aecb3f560b83bf19b230d92ed6744ad5bad48df5cc325fd238b9ef12b2
+    owner: chart (qoe-model-serving)
+    provider_verification: passed
+    consumer_verification: passed
+  - id: ogx-agent-api
+    path: contracts/ogx-agent-api.md
+    content_hash: sha256:81b4db99ba1eeea4c42c3de5dca11bc37b1f65ebc340572b08bff41bc0009d64
+    owner: api (agent-orchestration)
+    provider_verification: passed
+    consumer_verification: passed
+  - id: llm-inference
+    path: contracts/llm-inference.json
+    content_hash: sha256:040f41404479e22a04371f3f9179608fe4df5c812c7a07953b3f3927796ddf15
+    owner: chart (llm-serving)
+    provider_verification: passed
+    consumer_verification: passed
+  - id: errors
+    path: contracts/errors.md
+    content_hash: sha256:4764ea05fcb034aa55d3d9021ebb7910b5025766622c102d3a3317629d49b147
+    owner: common
+    provider_verification: passed
+    consumer_verification: passed
+
+helm:
+  chart_path: chart/
+  dependencies:
+    - name: pgvector
+      repository: https://rh-ai-quickstart.github.io/ai-architecture-charts
+      version: 0.5.9
+      condition: null  # always required — the single shared PostgreSQL
+    - name: aws-compatible-storage
+      repository: https://rh-ai-quickstart.github.io/ai-architecture-charts
+      version: 0.2.0
+      condition: aws-compatible-storage.enabled
+    - name: llm-service
+      repository: https://rh-ai-quickstart.github.io/ai-architecture-charts
+      version: 0.5.13
+      condition: llm-service.enabled
+    - name: ogx-ai
+      repository: https://rh-ai-quickstart.github.io/ai-architecture-charts
+      version: 0.8.7
+      condition: ogx-ai.enabled
+  inference_services:
+    - churn-lgbm        # RawDeployment, runtime mlserver-sklearn, s3://models/churn-lgbm
+    - fraud-rf          # RawDeployment, runtime mlserver-sklearn, s3://models/fraud-rf
+    - qoe-starlink      # RawDeployment, custom Flask ServingRuntime, s3://models/qoe
+    - llama-3-1-8b-instruct  # llm-service vLLM predictor (meta-llama/Llama-3.1-8B-Instruct, llama3_json triad)
+  jobs:
+    - telco-revenue-assurance-agent-db-migration   # post-install/upgrade hook, weight 10 (python -m data.migrate in the api image)
+    - telco-revenue-assurance-agent-seed           # post-install/upgrade hook, weight 20 (python -m datagen)
+    - telco-revenue-assurance-agent-churn-train    # training/upload hook, weight 30 (vendored churn notebook, 7200s deadline)
+    - telco-revenue-assurance-agent-fraud-train    # training/upload hook, weight 30 (vendored RAFM pipeline, 14400s deadline)
+    - telco-revenue-assurance-agent-qoe-train      # training/upload hook, weight 30 (vendored starlink notebook, 3600s deadline)
+  containerfiles:
+    - package: api
+      path: containers/api/Containerfile
+    - package: ui
+      path: containers/ui/Containerfile
+    - package: datagen
+      path: containers/datagen/Containerfile
+    - package: mlserver-sklearn
+      path: containers/mlserver-sklearn/Containerfile
+    - package: churn-train
+      path: containers/churn-train/Containerfile
+    - package: fraud-train
+      path: containers/fraud-train/Containerfile
+    - package: qoe-train
+      path: containers/qoe-train/Containerfile
+    - package: qoe-serve
+      path: containers/qoe-serve/Containerfile
+  runtime_inputs:
+    - id: pg-user
+      required: true
+      applies_to: [pgvector]
+      value_path: pgvector.secret.user
+      resource_ref: {kind: Secret, name: pgvector, key: user}
+      action: Supply PG_USER to `make deploy` (passed as --set pgvector.secret.user); never committed.
+    - id: pg-password
+      required: true
+      applies_to: [pgvector]
+      value_path: pgvector.secret.password
+      resource_ref: {kind: Secret, name: pgvector, key: password}
+      action: Supply PG_PASSWORD to `make deploy` (--set pgvector.secret.password).
+    - id: pg-database
+      required: true
+      applies_to: [pgvector]
+      value_path: pgvector.secret.dbname
+      resource_ref: {kind: Secret, name: pgvector, key: dbname}
+      action: Supply PG_DATABASE to `make deploy` (--set pgvector.secret.dbname).
+    - id: s3-access-key
+      required: true
+      applies_to: [aws-compatible-storage]
+      value_path: aws-compatible-storage.s3.accessKeyId
+      resource_ref: {kind: Secret, name: telco-revenue-assurance-agent-storage-credentials, key: AWS_ACCESS_KEY_ID}
+      action: Supply S3_ACCESS_KEY to `make deploy` (--set aws-compatible-storage.s3.accessKeyId); committed defaults are empty.
+    - id: s3-secret-key
+      required: true
+      applies_to: [aws-compatible-storage]
+      value_path: aws-compatible-storage.s3.secretAccessKey
+      resource_ref: {kind: Secret, name: telco-revenue-assurance-agent-storage-credentials, key: AWS_SECRET_ACCESS_KEY}
+      action: Supply S3_SECRET_KEY to `make deploy` (--set aws-compatible-storage.s3.secretAccessKey).
+    - id: hf-token
+      required: true
+      applies_to: [llm-service]
+      value_path: llm-service.secret.hf_token
+      action: Supply HF_TOKEN to `make deploy` for the on-cluster LLM profile (meta-llama/Llama-3.1-8B-Instruct is a
+        gated repository; the deploy pre-flight fails before helm install when the token is empty). Optional with the
+        remote-LLM fallback profile - set LLM_URL (and optionally LLM_API_TOKEN) instead, which applies
+        chart/values-remote-llm.yaml and disables the on-cluster InferenceService.
+    - id: route-host
+      required: false
+      applies_to: [route]
+      value_path: route.host
+      action: Optional - set for a stable external hostname; empty lets OpenShift auto-generate one.
+    - id: oauth-redirect-url
+      required: true
+      applies_to: [auth]
+      value_path: auth.oauthProxy.redirectUrl
+      action: When auth.enabled is true (default) and route.host is left auto-generated, set
+        auth.oauthProxy.redirectUrl to the external https URL so the OAuth callback (/api/oauth/callback) builds
+        correctly. Empty lets the proxy derive from X-Forwarded-* headers (works with an explicit route.host).
+    - id: image-registry
+      required: true
+      applies_to: [images]
+      action: Set REGISTRY / IMAGE_PREFIX (default quay.io/rh-ai-quickstart/telco-revenue-assurance-agent) and VERSION
+        (default 0.1.0) before `make build-all-images` / `make push-all-images`; the deploy target pins every
+        component's image.tag to VERSION. NAMESPACE (default telco-revenue-assurance-agent) and RELEASE select the
+        Helm release.
+  lint: pass
+  template: pass
+
+verification:
+  tested_commit: 9b0c51ed783710dc850a1c3fdac39d9423782891
+  report: .qs-factory/pipeline/implementation-report.md
+  integration:
+    status: inapplicable
+    reason: The end-to-end flow needs a live OpenShift AI cluster - OGX + the vLLM model endpoint, three KServe
+      predictors over S4 artifacts, PostgreSQL and the oauth-proxy Route - and no local harness exists for that stack.
+      Verified locally at the unit, contract, chart-render and container-image level (including in-image
+      train/publish/serve smokes); cluster integration is rh-qs-deploy / rh-qs-debug-and-deploy scope.
+
+test_coverage:
+  total_tests: 333
+  by_package:
+    api: 43
+    common: 50
+    data: 92
+    datagen: 42
+    predictions: 62
+    ui: 22
+    containers/churn-train: 11
+    containers/fraud-train: 11
+  test_command: make test
+  test_result: pass
+
+acceptance:
+  total: 88
+  passed: 87
+  unverified:
+    - id: fraud-ac-5
+      reason: Train-then-serve smoke on the built fraud images. The AC statement itself folds this into the Kind E2E
+        owned by rh-qs-test-suite. Local evidence is partial - the fraud tuple was produced in-image by the
+        helm-integrator (KFP components via .python_func) and the shared mlserver-sklearn serving image completed a
+        cross-image train-then-serve pickle round trip (churn artifact, V2 predict_proba served), but a fraud-specific
+        train-then-serve prediction was not executed or recorded. Full-scale training runs (churn 7200s / fraud 14400s /
+        qoe 3600s deadlines) are deploy/CI-phase; the reduced-scale in-image executions are the local evidence.
+
+deviations:
+- work_unit_id: data-fetch-tool
+  expected: CONVENTIONS.md per-package tests/ directory with an __init__.py (foundation pattern)
+  actual: packages/data/tests/ carries no __init__.py; test module basenames are globally unique instead
+  reason: A second tests package with __init__.py makes the single shared mypy invocation fail fatally (Duplicate
+    module named "tests"); unique top-level basenames satisfy the intent. Later packages must use globally unique
+    test module names (data owns test_service/test_config/test_filters/test_schema_parity; conftest.py is
+    pytest-special and currently single).
+  spec_amendment_needed: true
+- work_unit_id: data-fetch-tool
+  expected: contracts/data-api.md DTO block shows CustomerRecord/TransactionRecord with required fields
+  actual: Those two records declare fields as Optional-with-None-default; None means "not fetched under a fields
+    projection", never a stored NULL (full fetches populate every field; all other records keep required fields)
+  reason: One DTO type must represent both full and projected rows for the contract fields-projection signature;
+    documented in packages/data/API.md. Contract file unchanged (hash intact).
+  spec_amendment_needed: true
+- work_unit_id: data-generator
+  expected: Consume sibling packages through API.md only (data API keeps ORM classes private)
+  actual: datagen imports data.models (Customer/Transaction/SeedMarker) for the bulk load and the seed marker
+  reason: The store-schema contract forbids raw SQL strings, so the loader targets the schema through the owning
+    package's table definitions. RESOLVED - packages/data/API.md now documents the sanctioned loader seam
+    (committed with the datagen unit).
+  spec_amendment_needed: false
+- work_unit_id: data-generator
+  expected: Coupling association visible on the real churn dataset
+  actual: The real dataset latest-cycle label is nearly constant (27,777/27,778), so the swap-based coupling
+    degenerates gracefully there; the mechanism is verified on fixtures (coupling 0/0.5/0.9 -> association
+    +0.17/+0.34/+0.51)
+  reason: The coupling keys on the PRD churn-scoring rule (latest cycle) and never rewrites labels. Changing the
+    signal (e.g. PaymentStatus) would be a spec amendment; surfaced to the user at Phase 7.
+  spec_amendment_needed: true
+- work_unit_id: frontend
+  expected: make check-generated verifies the committed UI types against contracts/openapi.yaml
+  actual: 'The foundation target false-passes: generation runs with cwd=packages/ui against repo-root-relative
+    paths (ENOENT), the recipe chains commands with ";" so failures are masked by a trailing echo, and the
+    gitignored scratch path is skipped by prettier'
+  reason: Routed to the foundation owner for fix before the Phase 5 interfaces gate; the frontend ships a correct
+    in-suite zero-diff gate (tests/contract.test.ts) in the meantime.
+  spec_amendment_needed: true
+- work_unit_id: frontend
+  expected: The component gate runs make targets directly
+  actual: turbo-based targets require the bootstrap pnpm on PATH (.pnpm-bootstrap); the Makefile $(PNPM) variable
+    is not exported to turbo child processes
+  reason: Routed to the foundation owner (Makefile PATH/pnpm resolution).
+  spec_amendment_needed: true
+- work_unit_id: churn-model-serving
+  expected: Vendored Telco-AIX churn sources byte-for-byte at ref 88e1365329e0a33975052f137ba7d0e59efe36cd with
+    training code running as-is
+  actual: The pinned notebook/generator cannot run under their own pandas floor (pandas-2-era API calls under a
+    pandas 3.x pin, reproduced in-image); a two-line mechanical compatibility patch is applied to the vendored copy
+  reason: 'User decision at the Phase 6 gate (2026-12-08): ''Patch vendored copy (Recommended)'' - the patch is
+    recorded verbatim in vendor/telco-aix/PROVENANCE.md, changes no model/feature/hyperparameter logic, and was
+    verified end-to-end (train, unwrap, publish, MLServer V2 predict_proba) with cross-image pickle compatibility.'
+  spec_amendment_needed: false
+
+dependencies:
+- spec: .qs-factory/designs/architecture-spec.yaml
+  fields_used: [components, technology_stack, integration_patterns, testing_strategy]
+  content_hash: sha256:e348a67411f9acc9f6b6d055bf1cb639c9e27469d1fd3406a43b3852dc22e121
+- spec: .qs-factory/designs/architecture-diagram.mmd
+  fields_used: [edges]
+  content_hash: sha256:82b43d13cb53c4ac63c9f19d1d928c09a1bb33da0b48d7863a9c328f95b63dfb
+- spec: .qs-factory/prds/prd.md
+  fields_used: [use_case_summary, user_flows, data_model, ai_touchpoints, deploy_target, constraints]
+  content_hash: sha256:9b6c1415e7eaf8f861b376ac26ca7b0e04562afd4da4cbb62f7d67db01dba478
+- spec: .qs-factory/pipeline/implementation-spec.yaml
+  fields_used: [contracts, components, acceptance_criteria, deviations]
+  content_hash: sha256:92d026b6de88999b9f565e4b6484fd8339645e303e57d81c88bc07200228f1f7
