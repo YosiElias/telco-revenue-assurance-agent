@@ -1,0 +1,51 @@
+@import 'tailwindcss';
+
+/*
+ * Design tokens (light mode). Chart marks and status colors follow the shared
+ * dataviz palette: the accent blue is the validated single-series hue
+ * (#257de0, >= 3:1 on the white chart surface), status colors pair with their
+ * label text and never carry meaning by color alone, and text/status inks use
+ * the darker text steps where the mark color would fall under text contrast.
+ */
+:root {
+  --background: #f9f9f9; /* page plane */
+  --surface: #ffffff; /* cards and the chart surface */
+  --foreground: #191919; /* primary ink */
+  --muted-foreground: #666666; /* secondary ink: axis ticks, captions */
+  --border: #e7e7e7; /* hairline, one step off the surface */
+  --accent: #257de0; /* series-1 blue, links, primary action */
+  --accent-foreground: #ffffff;
+  --success: #0aac23; /* status good (mark) */
+  --success-foreground: #006c10; /* status good (text) */
+  --warning: #fbb315; /* status warning (mark) */
+  --warning-foreground: #0b0b0b; /* status warning (text) */
+  --destructive: #dc3c3d; /* status critical (mark) */
+  --destructive-foreground: #b91c1c; /* status critical (text step) */
+  --ring: #257de0;
+  --radius: 0.5rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-ring: var(--ring);
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+  --font-sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+body {
+  @apply bg-background font-sans text-foreground antialiased;
+}

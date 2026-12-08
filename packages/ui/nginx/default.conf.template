@@ -1,0 +1,39 @@
+# nginx server configuration for the analyst UI, rendered by the official
+# nginx image entrypoint (envsubst on ${VAR} placeholders only; nginx runtime
+# variables like $uri are left intact because only defined container env
+# vars are substituted).
+#
+# API_UPSTREAM (e.g. http://api:8080) is rendered by Helm on the UI Deployment
+# and must always be set: an unset variable renders as an empty string and
+# turns proxy_pass into a runtime 502, not a build failure. The /api/ prefix
+# is preserved on both this proxy and the Vite dev proxy, so the browser only
+# ever calls relative same-origin /api paths.
+#
+# The 300s proxy timeouts match the api-http contract's worst case (the
+# synchronous chat turn is bounded by a 280s server-side deadline) and the
+# browser's 300s abort budget. There is no WebSocket upgrade map: chat is a
+# synchronous POST.
+
+server {
+    listen 8080;
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # SPA fallback: unknown paths serve the app shell.
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    location /api/ {
+        proxy_pass ${API_UPSTREAM}/api/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+}
