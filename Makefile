@@ -40,7 +40,7 @@ FORBIDDEN_STRINGS := ai-quickstart-template|my-quickstart|CONTRIBUTOR_NAME|TODO|
 SCAN_EXCLUDES := ':!chart' ':!README.md' ':!LICENSE' ':!docs' ':!vendor' ':!.qs-factory' ':!uv.lock' ':!pnpm-lock.yaml' ':!Makefile'
 SECRET_LITERAL_RE := (password|passwd|secret|token|api[_-]?key|access[_-]?key|credentials)[[:space:]]*[:=][[:space:]]*[A-Za-z0-9/_+.=-]{8,}
 
-.PHONY: help setup format lint typecheck test check-generated check-lockfiles verify-secrets scan-forbidden helm-depend helm-lint helm-template
+.PHONY: help setup format lint typecheck test db-upgrade check-generated check-lockfiles verify-secrets scan-forbidden helm-depend helm-lint helm-template
 
 help: ## List the available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
@@ -70,6 +70,9 @@ typecheck: ## Run workspace type checks (mypy, turbo type-check)
 test: ## Run unit and contract tests across the workspace
 	$(UV) run pytest
 	$(PNPM) run test
+
+db-upgrade: ## Apply the database schema migrations (bounded wait, then alembic upgrade head)
+	$(UV) run --package data python -m data.migrate
 
 check-generated: ## Regenerate UI types from contracts/openapi.yaml and diff (zero diff required)
 	@if [ ! -f packages/ui/src/api/types.ts ]; then \
