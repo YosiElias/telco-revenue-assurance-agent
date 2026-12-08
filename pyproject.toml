@@ -27,5 +27,10 @@ exclude = ["packages/configs", "packages/ui"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-testpaths = ["packages"]
+# packages/ holds the five application packages; containers/ holds the
+# publish-step tests (churn/fraud unwrap + upload) that run in the workspace
+# venv against fake S3 clients. Both are part of the default `make test` run
+# (311 tests); the container test modules have unique names and load their
+# publish.py via importlib, so no __init__.py is needed for uniqueness.
+testpaths = ["packages", "containers"]
 addopts = "-ra"

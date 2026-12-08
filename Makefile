@@ -40,9 +40,12 @@ MYPY_CONFIG := packages/configs/pyproject.toml
 SECRET_RENDERED := .tmp/verify-secrets-rendered.yaml
 
 # Forbidden strings from the implementation spec. This Makefile is excluded
-# from its own scan (the pattern list would match itself).
+# from its own scan (the pattern list would match itself). chart/ is scanned
+# like every other first-party surface. The remaining exclusions are files
+# owned by later phases (README/LICENSE/docs), vendored third-party sources,
+# factory bookkeeping, generated lockfiles, and this scan's own definition.
 FORBIDDEN_STRINGS := ai-quickstart-template|my-quickstart|CONTRIBUTOR_NAME|TODO|FIXME|s4admin|s4secret|changeme
-SCAN_EXCLUDES := ':!chart' ':!README.md' ':!LICENSE' ':!docs' ':!vendor' ':!.qs-factory' ':!uv.lock' ':!pnpm-lock.yaml' ':!Makefile'
+SCAN_EXCLUDES := ':!README.md' ':!LICENSE' ':!docs' ':!vendor' ':!.qs-factory' ':!uv.lock' ':!pnpm-lock.yaml' ':!Makefile'
 SECRET_LITERAL_RE := (password|passwd|secret|token|api[_-]?key|access[_-]?key|credentials)[[:space:]]*[:=][[:space:]]*[A-Za-z0-9/_+.=-]{8,}
 
 .PHONY: help setup format lint typecheck test db-upgrade check-generated check-lockfiles verify-secrets scan-forbidden helm-depend helm-lint helm-template
@@ -103,14 +106,18 @@ check-lockfiles: ## Fail if committed lockfiles are out of sync with manifests
 	$(UV) lock --check
 	$(PNPM) install --frozen-lockfile
 
+# Both scan legs drop comment lines and checksum/* pod-annotation keys: Helm
+# renders checksum/secret (and friends) as a sha256 of the referenced
+# Secret's content so pods restart when it changes — a legitimate derived
+# value, not a credential literal.
 verify-secrets: ## Fail on credential literals in chart sources or rendered output
 	@mkdir -p .tmp
 	$(HELM) template $(RELEASE) chart/ --namespace $(NAMESPACE) > $(SECRET_RENDERED)
 	@echo "verify-secrets: scanning chart sources and the rendered release for credential literals"
-	@if git grep -InE "$(SECRET_LITERAL_RE)" -- chart | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#'; then \
+	@if git grep -InE "$(SECRET_LITERAL_RE)" -- chart | grep -vE '^[^:]+:[0-9]+:([[:space:]]*#|[[:space:]]*checksum/)'; then \
 		echo "ERROR: possible credential literal in committed chart sources (see matches above)" >&2; exit 1; \
 	fi
-	@if grep -nE "$(SECRET_LITERAL_RE)" $(SECRET_RENDERED) | grep -vE '^[0-9]+:[[:space:]]*#'; then \
+	@if grep -nE "$(SECRET_LITERAL_RE)" $(SECRET_RENDERED) | grep -vE '^[0-9]+:([[:space:]]*#|[[:space:]]*checksum/)'; then \
 		echo "ERROR: possible credential literal in the rendered release (see matches above)" >&2; exit 1; \
 	fi
 	@rm -f $(SECRET_RENDERED)
