@@ -1,0 +1,282 @@
+scan_timestamp: "2026-12-09T01:47:02Z"
+namespace: ta-v2
+overall_status: healthy
+
+# Main agent reads these fields first
+unhealthy_resources: []
+
+healthy_resources:
+  - ta-v2-telco-revenue-assurance-agent-api
+  - ta-v2-telco-revenue-assurance-agent-ui
+  - model-storage
+  - churn-lgbm-predictor
+  - fraud-rf-predictor
+  - qoe-starlink-predictor
+  - pgvector
+  - churn-lgbm
+  - fraud-rf
+  - qoe-starlink
+  - mlserver-sklearn
+  - ogx-ai
+  - ta-v2-telco-revenue-assurance-agent
+  - pg-data-pgvector-0
+  - model-storage-data
+  - ogx-ai-data
+  - pgvector-initsql
+  - model-storage-config
+  - run-config
+  - vllm-chat-templates
+  - pgvector
+  - model-storage-credentials
+  - ta-v2-telco-revenue-assurance-agent-oauth-cookie
+  - huggingface-secret
+  - ogx-ai-env
+  - ta-v2-telco-revenue-assurance-agent-db-migration
+  - ta-v2-telco-revenue-assurance-agent-seed
+  - ta-v2-telco-revenue-assurance-agent-churn-train
+  - ta-v2-telco-revenue-assurance-agent-fraud-train
+  - ta-v2-telco-revenue-assurance-agent-qoe-train
+  - ta-v2-telco-revenue-assurance-agent-allow-model-predictors
+  - ta-v2-telco-revenue-assurance-agent-allow-ogx-ai
+  - ta-v2-telco-revenue-assurance-agent-allow-pgvector
+  - ta-v2-telco-revenue-assurance-agent-allow-storage
+  - ta-v2-telco-revenue-assurance-agent-model-serving
+  - ta-v2-telco-revenue-assurance-agent-api-auth-delegator
+
+# Full details for all resources (subagents read these when diagnosing)
+resources:
+  - name: ta-v2-telco-revenue-assurance-agent-api
+    kind: Deployment
+    status: healthy
+    details: "1/1 replicas ready; serving 200 on /api/v1/health; successfully proxies ogx-ai /v1/health"
+    pod_status: Running
+    pod_name: ta-v2-telco-revenue-assurance-agent-api-6b94665485-tdv2c
+  - name: ta-v2-telco-revenue-assurance-agent-ui
+    kind: Deployment
+    status: healthy
+    details: "1/1 replicas ready"
+    pod_status: Running
+    pod_name: ta-v2-telco-revenue-assurance-agent-ui-66658d6564-t8277
+  - name: model-storage
+    kind: Deployment
+    status: healthy
+    details: "1/1 replicas ready; Service has endpoints 10.131.0.7:5000,7480"
+    pod_status: Running
+    pod_name: model-storage-77d86948f4-4j8wx
+  - name: churn-lgbm-predictor
+    kind: Deployment
+    status: healthy
+    details: "1/1 replicas ready (2/2 containers); came up ~4m after Helm revision 3; InferenceServiceReady event confirmed. Note: HPA emits FailedGetResourceMetric warnings (metrics-server returns no CPU metrics) - does not affect readiness"
+    pod_status: Running
+    pod_name: churn-lgbm-predictor-7d7c8444df-59w7t
+  - name: fraud-rf-predictor
+    kind: Deployment
+    status: healthy
+    details: "1/1 replicas ready (2/2 containers); InferenceServiceReady event confirmed. Note: HPA emits FailedGetResourceMetric warnings (metrics-server returns no CPU metrics)"
+    pod_status: Running
+    pod_name: fraud-rf-predictor-7b4699756f-gnrd7
+  - name: qoe-starlink-predictor
+    kind: Deployment
+    status: healthy
+    details: "1/1 replicas ready (2/2 containers); InferenceServiceReady event confirmed. Note: HPA emits FailedGetResourceMetric warnings (metrics-server returns no CPU metrics)"
+    pod_status: Running
+    pod_name: qoe-starlink-predictor-8b7578758-zsnm8
+  - name: ogx-ai
+    kind: Deployment
+    status: healthy
+    details: "1/1 replicas ready; serving 200 on /v1/health; not listed in expected deployments but exists and is healthy (expected lists its Service/PVC/Secret/NetworkPolicy)"
+    pod_status: Running
+    pod_name: ogx-ai-75c7c9cfcb-4zwt8
+  - name: pgvector
+    kind: StatefulSet
+    status: healthy
+    details: "1/1 replicas ready"
+    pod_status: Running
+    pod_name: pgvector-0
+  - name: churn-lgbm
+    kind: InferenceService
+    status: healthy
+    details: "READY True; URL http://churn-lgbm-predictor.ta-v2.svc.cluster.local"
+  - name: fraud-rf
+    kind: InferenceService
+    status: healthy
+    details: "READY True; URL http://fraud-rf-predictor.ta-v2.svc.cluster.local"
+  - name: qoe-starlink
+    kind: InferenceService
+    status: healthy
+    details: "READY True; URL http://qoe-starlink-predictor.ta-v2.svc.cluster.local"
+  - name: mlserver-sklearn
+    kind: ServingRuntime
+    status: healthy
+    details: "Present, not disabled, modeltype sklearn"
+  - name: qoe-starlink
+    kind: ServingRuntime
+    status: healthy
+    details: "Present, not disabled, modeltype qoe-starlink"
+  - name: ta-v2-telco-revenue-assurance-agent
+    kind: Route
+    status: healthy
+    details: "Admitted True; host ta-v2-telco-revenue-assurance-agent-ta-v2.apps.ai-dev02.kni.syseng.devcluster.openshift.com"
+  - name: ta-v2-telco-revenue-assurance-agent-api
+    kind: Service
+    status: healthy
+    details: "Endpoints 10.131.0.39:8080,8081"
+  - name: ta-v2-telco-revenue-assurance-agent-ui
+    kind: Service
+    status: healthy
+    details: "Endpoints 10.130.13.199:8080"
+  - name: pgvector
+    kind: Service
+    status: healthy
+    details: "Endpoints 10.130.11.20:5432"
+  - name: model-storage
+    kind: Service
+    status: healthy
+    details: "Endpoints 10.131.0.7:5000,7480"
+  - name: ogx-ai
+    kind: Service
+    status: healthy
+    details: "Endpoints 10.130.13.204:8321"
+  - name: churn-lgbm-predictor
+    kind: Service
+    status: healthy
+    details: "Endpoints 10.131.0.63:8080"
+  - name: fraud-rf-predictor
+    kind: Service
+    status: healthy
+    details: "Endpoints 10.130.11.39:8080"
+  - name: qoe-starlink-predictor
+    kind: Service
+    status: healthy
+    details: "Endpoints 10.131.0.64:8080"
+  - name: pg-data-pgvector-0
+    kind: PVC
+    status: healthy
+    details: "Bound, 30Gi, gp3-csi"
+  - name: model-storage-data
+    kind: PVC
+    status: healthy
+    details: "Bound, 10Gi, gp3-csi"
+  - name: ogx-ai-data
+    kind: PVC
+    status: healthy
+    details: "Bound, 2Gi, gp3-csi"
+  - name: ta-v2-telco-revenue-assurance-agent-db-migration
+    kind: Job
+    status: healthy
+    details: "Succeeded (1/1), pod Completed"
+  - name: ta-v2-telco-revenue-assurance-agent-seed
+    kind: Job
+    status: healthy
+    details: "Succeeded (1/1), pod Completed"
+  - name: ta-v2-telco-revenue-assurance-agent-churn-train
+    kind: Job
+    status: healthy
+    details: "Succeeded (1/1), pod Completed"
+  - name: ta-v2-telco-revenue-assurance-agent-fraud-train
+    kind: Job
+    status: healthy
+    details: "Succeeded (1/1), pod Completed"
+  - name: ta-v2-telco-revenue-assurance-agent-qoe-train
+    kind: Job
+    status: healthy
+    details: "Succeeded (1/1), pod Completed"
+  - name: pgvector-initsql
+    kind: ConfigMap
+    status: healthy
+    details: "Present"
+  - name: model-storage-config
+    kind: ConfigMap
+    status: healthy
+    details: "Present (7 keys)"
+  - name: run-config
+    kind: ConfigMap
+    status: healthy
+    details: "Present"
+  - name: vllm-chat-templates
+    kind: ConfigMap
+    status: healthy
+    details: "Present (3 keys) - deployed despite remote-LLM profile; harmless"
+  - name: pgvector
+    kind: Secret
+    status: healthy
+    details: "Present (7 keys)"
+  - name: model-storage-credentials
+    kind: Secret
+    status: healthy
+    details: "Present (2 keys)"
+  - name: ta-v2-telco-revenue-assurance-agent-oauth-cookie
+    kind: Secret
+    status: healthy
+    details: "Present"
+  - name: huggingface-secret
+    kind: Secret
+    status: healthy
+    details: "Present (1 key) - deployed despite remote-LLM profile; harmless"
+  - name: ogx-ai-env
+    kind: Secret
+    status: healthy
+    details: "Present but empty (0 keys); ogx-ai pod Running and healthy, so not currently a problem"
+  - name: ta-v2-telco-revenue-assurance-agent-allow-model-predictors
+    kind: NetworkPolicy
+    status: healthy
+    details: "Present; selects isvc churn/fraud/qoe predictor pods"
+  - name: ta-v2-telco-revenue-assurance-agent-allow-ogx-ai
+    kind: NetworkPolicy
+    status: healthy
+    details: "Present"
+  - name: ta-v2-telco-revenue-assurance-agent-allow-pgvector
+    kind: NetworkPolicy
+    status: healthy
+    details: "Present"
+  - name: ta-v2-telco-revenue-assurance-agent-allow-storage
+    kind: NetworkPolicy
+    status: healthy
+    details: "Present"
+  - name: ta-v2-telco-revenue-assurance-agent-api
+    kind: ServiceAccount
+    status: healthy
+    details: "Present"
+  - name: ta-v2-telco-revenue-assurance-agent-ui
+    kind: ServiceAccount
+    status: healthy
+    details: "Present"
+  - name: ta-v2-telco-revenue-assurance-agent-model-serving
+    kind: ServiceAccount
+    status: healthy
+    details: "Present"
+  - name: model-storage
+    kind: ServiceAccount
+    status: healthy
+    details: "Present"
+  - name: ta-v2-telco-revenue-assurance-agent-api-auth-delegator
+    kind: RoleBinding
+    status: healthy
+    details: "Present; binds ClusterRole system:auth:delegator"
+
+# Resources expected but not found (compared against deploy-analysis expected_resources)
+# All absentees are in-cluster LLM resources intentionally excluded by the active remote-LLM profile
+missing_resources:
+  - name: llama-3-1-8b-instruct-predictor
+    kind: Deployment
+    expected: true
+    note: "Intentionally absent - remote-LLM profile active (LLM served externally, not in-cluster)"
+  - name: llama-3-1-8b-instruct-predictor
+    kind: Service
+    expected: true
+    note: "Intentionally absent - remote-LLM profile active"
+  - name: llama-3-1-8b-instruct-vllm
+    kind: Service
+    expected: true
+    note: "Intentionally absent - remote-LLM profile active"
+  - name: llama-3-1-8b-instruct
+    kind: InferenceService
+    expected: true
+    note: "Intentionally absent - remote-LLM profile active"
+  - name: vllm-serving-runtime-gpu
+    kind: ServingRuntime
+    expected: true
+    note: "Intentionally absent - remote-LLM profile active"
+
+# Changes since last scan (empty on first scan)
+changes_since_last_scan: []

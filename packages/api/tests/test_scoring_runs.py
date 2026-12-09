@@ -68,6 +68,32 @@ def test_full_store_run_lifecycle_with_concurrent_health_checks() -> None:
         assert metrics["run_id"] == run_id
 
 
+def test_list_scoring_runs_returns_summary_projections_most_recent_first() -> None:
+    """The list route projects records to the 4 summary fields, 200 not 500.
+
+    ScoringRunSummary is a deliberate projection of the 9-field record: the
+    list route must validate the projected dump, not the full record dump
+    (extra="forbid" turns the detail-only fields into a 500 INTERNAL_ERROR
+    once any run exists — the live defect this test pins).
+    """
+    service = two_region_service()
+    app = build_app(service=service, prediction_tools=FakePredictionTools())
+    with TestClient(app) as client:
+        first = client.post("/api/v1/scoring/runs").json()["run_id"]
+        wait_for_run_status(client, first, "completed")
+        second = client.post("/api/v1/scoring/runs").json()["run_id"]
+        wait_for_run_status(client, second, "completed")
+
+        response = client.get("/api/v1/scoring/runs")
+        assert response.status_code == 200
+        entries = response.json()
+        assert [entry["run_id"] for entry in entries] == [second, first]  # most recent first
+        for entry in entries:
+            assert set(entry) == {"run_id", "status", "created_at", "finished_at"}
+        assert entries[0]["status"] == "completed"
+        assert entries[0]["finished_at"] is not None
+
+
 def test_metrics_reflect_persisted_results_of_the_completed_run() -> None:
     """backend-ac-10: churn rate, fraud count, QoE by region, worst region."""
     service = two_region_service()
@@ -316,7 +342,7 @@ def test_lifespan_starts_and_stops_services_in_order(monkeypatch: pytest.MonkeyP
     for _cycle in range(2):  # a second startup/shutdown cycle must succeed
         calls.clear()
         with TestClient(app):
-            assert ("wait_for_migration", "001") in calls
+            assert ("wait_for_migration", "002") in calls
             assert ("start_prediction_clients", None) in calls
             assert app.state.api_state.scoring.started
         assert ("stop_prediction_clients", None) in calls

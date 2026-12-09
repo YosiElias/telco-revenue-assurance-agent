@@ -30,21 +30,25 @@ from predictions.v2 import post_v2_infer
 FRAUD_MODEL_ROUTE = "fraud-rf"
 
 #: The serving artifact's features.json column order (the reindex target):
-#: the post-get_dummies column list from the Telco-AIX RAFM experiment.
+#: the post-get_dummies column list from the Telco-AIX RAFM experiment. The
+#: store carries the same source-experiment names, so the record's fields
+#: map 1:1 onto the feature list; the only derived column is the
+#: ``Plan_Type_prepaid`` dummy (the store's plan vocabulary is
+#: {postpaid, prepaid} and the experiment's get_dummies(drop_first=True)
+#: keeps exactly the prepaid indicator).
 FRAUD_FEATURE_NAMES: tuple[str, ...] = (
     "Call_Duration",
     "Data_Usage",
     "Sms_Count",
     "Roaming_Indicator",
-    "Mobile_Wallet_Use",
+    "MobileWallet_Use",
     "Cost",
-    "Pin_Issues",
-    "Location_Distance",
+    "Cellular_Location_Distance",
+    "Personal_Pin_Used",
     "Avg_Call_Duration",
     "Avg_Data_Usage",
     "Avg_Cost",
-    "Plan_Type_Premium",
-    "Plan_Type_Standard",
+    "Plan_Type_prepaid",
 )
 
 _PLAN_TYPE_PREFIX = "Plan_Type_"
@@ -65,10 +69,10 @@ def build_fraud_row(record: TransactionRecord, feature_names: Sequence[str]) -> 
         "Data_Usage": _number(record.Data_Usage),
         "Sms_Count": _number(record.Sms_Count),
         "Roaming_Indicator": _number(record.Roaming_Indicator),
-        "Mobile_Wallet_Use": _number(record.Mobile_Wallet_Use),
+        "MobileWallet_Use": _number(record.MobileWallet_Use),
         "Cost": _number(record.Cost),
-        "Pin_Issues": _number(record.Pin_Issues),
-        "Location_Distance": _number(record.Location_Distance),
+        "Personal_Pin_Used": _number(record.Personal_Pin_Used),
+        "Cellular_Location_Distance": _number(record.Cellular_Location_Distance),
         "Avg_Call_Duration": _number(record.Avg_Call_Duration),
         "Avg_Data_Usage": _number(record.Avg_Data_Usage),
         "Avg_Cost": _number(record.Avg_Cost),

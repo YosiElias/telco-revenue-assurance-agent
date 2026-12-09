@@ -170,6 +170,16 @@ class InMemoryDataService:
                     PrimaryIssueType=latest.PrimaryIssueType or "",
                     SupportChannel=latest.SupportChannel or "",
                     TotalBillAmount=latest.TotalBillAmount or 0.0,
+                    CallMinutes=latest.CallMinutes or 0.0,
+                    DataUsageGB=latest.DataUsageGB or 0.0,
+                    SMSCount=latest.SMSCount or 0.0,
+                    InternetSessions=latest.InternetSessions or 0.0,
+                    LateFee=latest.LateFee or 0.0,
+                    DiscountsApplied=latest.DiscountsApplied or 0.0,
+                    SupportInteractionCount=latest.SupportInteractionCount or 0.0,
+                    ResolutionTimeMinutes=latest.ResolutionTimeMinutes or 0.0,
+                    SatisfactionScore=latest.SatisfactionScore or 0.0,
+                    EscalationFlag=latest.EscalationFlag or 0.0,
                 )
             )
         return features

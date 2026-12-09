@@ -778,7 +778,7 @@ class TestWaitForMigration:
         engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
         try:
             manager = DatabaseManager(engine=engine)
-            await manager.wait_for_migration("001", timeout=5.0)
+            await manager.wait_for_migration("002", timeout=5.0)
         finally:
             await engine.dispose()
 
@@ -789,7 +789,7 @@ class TestWaitForMigration:
         # alembic_version stamp, so the gate never sees the expected head.
         manager = DatabaseManager(engine=engine)
         with pytest.raises(UpstreamUnavailableError) as excinfo:
-            await manager.wait_for_migration("001", timeout=0.3)
+            await manager.wait_for_migration("002", timeout=0.3)
         assert excinfo.value.dependency == UpstreamDependency.DATABASE
 
     async def test_version_mismatch_raises_internal_error(
@@ -803,9 +803,9 @@ class TestWaitForMigration:
                 await connection.execute(sa.text("UPDATE alembic_version SET version_num = '000'"))
             manager = DatabaseManager(engine=engine)
             with pytest.raises(InternalError) as excinfo:
-                await manager.wait_for_migration("001", timeout=0.4)
+                await manager.wait_for_migration("002", timeout=0.4)
             message = str(excinfo.value)
-            assert "000" in message and "001" in message
+            assert "000" in message and "002" in message
         finally:
             await engine.dispose()
 

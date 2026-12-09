@@ -93,7 +93,7 @@ async def test_unknown_customers_get_in_place_error_slots(
     assert "unknown customer id" in (results[1].error or "")
     assert results[2].status == "ok"
     assert service.fetch_churn_features_calls == 1
-    assert mock.bodies[0]["inputs"][0]["shape"] == [2, 4]
+    assert mock.bodies[0]["inputs"][0]["shape"] == [2, 14]
 
 
 async def test_unknown_transactions_get_in_place_error_slots(
@@ -114,7 +114,7 @@ async def test_unknown_transactions_get_in_place_error_slots(
     assert results[1].status == "error"
     assert results[1].label is None
     assert "unknown transaction id 999999" in (results[1].error or "")
-    assert mock.bodies[0]["inputs"][0]["shape"] == [1, 13]
+    assert mock.bodies[0]["inputs"][0]["shape"] == [1, 12]
 
 
 async def test_churn_availability_failure_fails_the_whole_batch(
@@ -164,8 +164,8 @@ async def test_inputs_are_chunked_at_max_batch_size(
     assert [result.customer_id for result in results] == customer_ids
     assert mock.count(CHURN_INFER_PATH) == 2
     assert service.fetch_churn_features_calls == 2
-    assert mock.bodies[0]["inputs"][0]["shape"] == [256, 4]
-    assert mock.bodies[1]["inputs"][0]["shape"] == [1, 4]
+    assert mock.bodies[0]["inputs"][0]["shape"] == [256, 14]
+    assert mock.bodies[1]["inputs"][0]["shape"] == [1, 14]
 
 
 async def test_duplicate_inputs_keep_position_alignment(
@@ -181,7 +181,7 @@ async def test_duplicate_inputs_keep_position_alignment(
     results = await predict_churn(["CUST-CHURN-1", "CUST-CHURN-2", "CUST-CHURN-1"])
 
     assert len(results) == 3
-    assert mock.bodies[0]["inputs"][0]["shape"] == [2, 4]
+    assert mock.bodies[0]["inputs"][0]["shape"] == [2, 14]
     assert results[0] == results[2]
     assert results[0].churn_probability == 0.188
     assert results[1].churn_probability == 0.7907

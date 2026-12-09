@@ -249,7 +249,7 @@ def stub_loaders(sources: SourceFrames) -> dict[str, DatasetLoader]:
 
 
 def store_engine(path: Path) -> sa.Engine:
-    """A sqlite engine over the data package's models, stamped at head "001".
+    """A sqlite engine over the data package's models, stamped at head "002".
 
     The migration chain's tables plus an ``alembic_version`` row matching the
     expected head — the "ready" store the seed Job waits for.
@@ -261,7 +261,7 @@ def store_engine(path: Path) -> sa.Engine:
             sa.text("CREATE TABLE IF NOT EXISTS alembic_version (version_num VARCHAR(32) NOT NULL)")
         )
         connection.execute(sa.text("DELETE FROM alembic_version"))
-        connection.execute(sa.text("INSERT INTO alembic_version (version_num) VALUES ('001')"))
+        connection.execute(sa.text("INSERT INTO alembic_version (version_num) VALUES ('002')"))
     return engine
 
 

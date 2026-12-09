@@ -5,9 +5,15 @@
  * reverse proxy (or the identical Vite dev proxy) — so there is no API base URL
  * anywhere in the client and CORS never arises. Route strings are pinned to the
  * generated contract types so a typo or a contract change fails to compile.
+ *
+ * One boundary sits outside the contract: a 401/403 can only come from the
+ * platform oauth-proxy in front of /api (the contract declares no such
+ * statuses), and apiFetch answers it by starting the browser's login round
+ * trip (login-redirect.ts) before mapping the failure to ApiError.
  */
 
 import type { components, paths } from './types';
+import { clearLoginRedirect, initiateLoginRedirect } from '@/api/login-redirect';
 import { errorSchema } from '@/schemas/error';
 
 /** Every route the contract freezes, as literal types from the generated contract. */
@@ -125,8 +131,25 @@ export async function apiFetch<T>(
       throw error;
     }
     if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        // A 401/403 means the browser has no login session: the proxy
+        // answers a sessionless fetch() with its HTML sign-in page, never a
+        // 302 the fetch could follow, so only a full-page navigation can
+        // start the OAuth round trip. Still throw afterwards — the promise
+        // must settle, and when the loop guard suppresses a second redirect
+        // the query's error banner is the correct UX.
+        initiateLoginRedirect();
+      } else {
+        // Any other failure passed the proxy, so a session exists: re-arm
+        // the redirect for a future expiry.
+        clearLoginRedirect();
+      }
       throw await toApiError(response);
     }
+    // A 2xx response also passed the proxy — re-arm here too, before the
+    // body parsing, so even a contract-violating body cannot leave the
+    // guard set.
+    clearLoginRedirect();
     const body: unknown = await response.json();
     return schema.parse(body);
   } finally {

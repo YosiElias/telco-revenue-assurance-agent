@@ -88,6 +88,19 @@ class Customer(Base):
     weather: Mapped[str] = mapped_column(Text)
     plan_type: Mapped[str] = mapped_column(Text)
     dollar_weight: Mapped[float] = mapped_column(sa.Double)
+    # The churn model's remaining trained-on features (schema revision 002):
+    # ML-consumed numerics, DOUBLE PRECISION per the float64-tensor rule, in
+    # the trained feature list's order.
+    CallMinutes: Mapped[float] = mapped_column(sa.Double)
+    DataUsageGB: Mapped[float] = mapped_column(sa.Double)
+    SMSCount: Mapped[float] = mapped_column(sa.Double)
+    InternetSessions: Mapped[float] = mapped_column(sa.Double)
+    LateFee: Mapped[float] = mapped_column(sa.Double)
+    DiscountsApplied: Mapped[float] = mapped_column(sa.Double)
+    SupportInteractionCount: Mapped[float] = mapped_column(sa.Double)
+    ResolutionTimeMinutes: Mapped[float] = mapped_column(sa.Double)
+    SatisfactionScore: Mapped[float] = mapped_column(sa.Double)
+    EscalationFlag: Mapped[float] = mapped_column(sa.Double)
 
     __table_args__ = (
         sa.Index("customers_cycle_idx", "CustomerID", "BillingCycleStart"),
@@ -109,12 +122,12 @@ class Transaction(Base):
     Roaming_Indicator: Mapped[int] = mapped_column(
         sa.SmallInteger, sa.CheckConstraint('"Roaming_Indicator" IN (0, 1)')
     )
-    Mobile_Wallet_Use: Mapped[int] = mapped_column(
-        sa.SmallInteger, sa.CheckConstraint('"Mobile_Wallet_Use" IN (0, 1)')
+    MobileWallet_Use: Mapped[int] = mapped_column(
+        sa.SmallInteger, sa.CheckConstraint('"MobileWallet_Use" IN (0, 1)')
     )
     Cost: Mapped[float] = mapped_column(sa.Double)
-    Pin_Issues: Mapped[int] = mapped_column(sa.Integer)
-    Location_Distance: Mapped[float] = mapped_column(sa.Double)
+    Personal_Pin_Used: Mapped[int] = mapped_column(sa.Integer)
+    Cellular_Location_Distance: Mapped[float] = mapped_column(sa.Double)
     Avg_Call_Duration: Mapped[float] = mapped_column(sa.Double)
     Avg_Data_Usage: Mapped[float] = mapped_column(sa.Double)
     Avg_Cost: Mapped[float] = mapped_column(sa.Double)

@@ -168,6 +168,22 @@ turn's answer):
 - **Multi-chunk arguments:** if a stream is ever consumed, tool-call
   arguments arrive incrementally and must be accumulated by delta index; v1's
   buffered turns still handle multi-chunk arguments in recorded fixtures.
+- **String "null", bare-string and stringified-JSON arrays:** quantized
+  models may emit the literal string `"null"` for every optional parameter
+  they want to leave unset, a bare string where a list is expected, and a
+  JSON array serialized as a string (vLLM documents the last as a known
+  Llama parser issue — "generating an array serialized as string instead of
+  an array"; all verified against OGX 1.x serving
+  `llama-3-3-70b-instruct-w8a8`). The backend's tool dispatcher normalizes
+  all three shapes at its single execution point before validation — string
+  "null" becomes JSON null; a string for a list-typed parameter is decoded
+  as JSON first, so a stringified array becomes the array itself and a
+  double-encoded bare string unwraps to the decoded one-element list, with
+  the bare-string one-element-list fallback kept for anything that is not
+  valid JSON — while malformed outer JSON and genuinely invalid values
+  still fail as error results. The wire format is unchanged; this is
+  consumer-internal tolerance, and the system prompt additionally tells the
+  model to omit unused parameters rather than sending "null".
 
 ## 4. Message-list rules (ordering guarantee)
 

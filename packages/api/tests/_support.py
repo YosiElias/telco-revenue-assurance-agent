@@ -350,7 +350,7 @@ def customer(
     customer_id: str,
     *,
     region: str = "region-01",
-    plan_type: str = "Postpaid",
+    plan_type: str = "postpaid",
     dollar_weight: float = 50.0,
     churn: int = 0,
 ) -> CustomerRecord:
@@ -374,11 +374,21 @@ def customer(
         weather="Clear",
         plan_type=plan_type,
         dollar_weight=dollar_weight,
+        CallMinutes=200.0,
+        DataUsageGB=30.0,
+        SMSCount=100.0,
+        InternetSessions=5.0,
+        LateFee=0.0,
+        DiscountsApplied=0.0,
+        SupportInteractionCount=1.0,
+        ResolutionTimeMinutes=60.0,
+        SatisfactionScore=3.0,
+        EscalationFlag=0.0,
     )
 
 
 def transaction(
-    transaction_id: int, customer_id: str, *, plan_type: str = "Postpaid"
+    transaction_id: int, customer_id: str, *, plan_type: str = "postpaid"
 ) -> TransactionRecord:
     """A transaction row for one customer."""
     return TransactionRecord(
@@ -388,10 +398,10 @@ def transaction(
         Data_Usage=2.1,
         Sms_Count=4,
         Roaming_Indicator=0,
-        Mobile_Wallet_Use=1,
+        MobileWallet_Use=1,
         Cost=3.42,
-        Pin_Issues=0,
-        Location_Distance=8.7,
+        Personal_Pin_Used=0,
+        Cellular_Location_Distance=8.7,
         Avg_Call_Duration=12.1,
         Avg_Data_Usage=2.0,
         Avg_Cost=3.31,

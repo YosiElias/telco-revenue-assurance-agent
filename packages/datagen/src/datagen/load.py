@@ -46,8 +46,9 @@ TRANSACTIONS_TABLE = cast(sa.Table, Transaction.__table__)
 SEED_MARKER_TABLE = cast(sa.Table, SeedMarker.__table__)
 
 #: Bumped whenever generated output can change shape or semantics for the
-#: same configuration; part of the seed marker.
-GENERATOR_VERSION = "1"
+#: same configuration; part of the seed marker. Version 2 carries the churn
+#: model's full 14-feature set on customers (revision 002 of the schema).
+GENERATOR_VERSION = "2"
 
 #: Chunk size for the chunked-insert path (rows per executemany statement).
 INSERT_CHUNK_ROWS = 5_000

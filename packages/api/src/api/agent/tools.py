@@ -7,7 +7,8 @@ per ``contracts/data-api.md`` §5. The registry builds the OpenAI
 function-format tool list once from Pydantic args models (no runtime
 discovery), validates every call at the single execution point
 (:meth:`ToolRegistry.execute` — json parsing inside the validation try,
-fail-closed allowlist, unknown tools answered with an error result), and
+provider-quirk argument normalization before validation, fail-closed
+allowlist, unknown tools answered with an error result), and
 bounds bulky fetch results with the lightweight-reference protocol: the LLM
 receives a compact reference while the full payload sits in a bounded,
 TTL-d in-process store retrievable by ``result_id``.
@@ -22,7 +23,8 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from typing import Literal, cast
+from types import UnionType
+from typing import Annotated, Literal, Union, cast, get_args, get_origin
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, model_validator
@@ -46,6 +48,17 @@ TOOL_EXECUTION_TIMEOUT_SECONDS = 120.0
 RESULT_STORE_TTL_SECONDS = 900.0
 RESULT_STORE_MAX_ENTRIES = 32
 FETCH_CUSTOMER_CHUNK = 500
+
+#: The store's region vocabulary for generator version 2: the 3x3 grid codes
+#: of datagen's RegionGrid (``packages/datagen/src/datagen/geo.py`` — latitude
+#: bands S/C/N x longitude bands W/C/E; only the band EDGES are
+#: data-dependent). Live-verified via ``SELECT DISTINCT region`` on the seeded
+#: store. It must move with the generator: if RegionGrid's band names ever
+#: change, this tuple changes with them — the LLM-facing region description is
+#: built from it, so a fabricated example value is never the only guidance the
+#: model has (enumerating from the database at schema-build time was rejected:
+#: it would couple schema construction to store state).
+REGION_CODES: tuple[str, ...] = ("CC", "CE", "CW", "NC", "NE", "NW", "SC", "SE", "SW")
 
 #: A provider of one ``DataService`` per unit of work (the app wires the real
 #: engine-backed factory; tests and the fake app yield the in-memory fake).
@@ -82,8 +95,13 @@ class FetchCustomerDataArgs(ContractModel):
     """Arguments for ``fetch_customer_data`` (contracts/data-api.md §5)."""
 
     customer_ids: list[str] | None = Field(default=None, description="Customer ids to fetch.")
-    region: str | None = Field(default=None, description="Region filter (e.g. region-07).")
-    plan_type: str | None = Field(default=None, description="Plan type filter (e.g. Postpaid).")
+    region: str | None = Field(
+        default=None,
+        description=f"Region filter (one of {', '.join(REGION_CODES)}).",
+    )
+    plan_type: str | None = Field(
+        default=None, description="Plan type filter (e.g. prepaid, postpaid)."
+    )
     churn_label: int | None = Field(
         default=None, description="Latest-cycle churn label filter: 0 or 1."
     )
@@ -91,7 +109,12 @@ class FetchCustomerDataArgs(ContractModel):
         default="customers", description="Which table to fetch."
     )
     fields: list[str] | None = Field(
-        default=None, description="Optional projection onto whitelisted record field names."
+        default=None,
+        description=(
+            "Optional projection onto whitelisted record field names. "
+            f"customers fields: {', '.join(CustomerRecord.model_fields)}. "
+            f"transactions fields: {', '.join(TransactionRecord.model_fields)}."
+        ),
     )
 
     @model_validator(mode="after")
@@ -244,7 +267,11 @@ class ToolRegistry:
         Malformed JSON arguments, unknown tool names and argument validation
         failures return an error result the model can recover from; upstream
         availability failures (``UpstreamUnavailableError``) propagate so the
-        route maps them to the 503 envelope.
+        route maps them to the 503 envelope. LLM-emitted arguments are first
+        normalized for the provider quirks recorded in
+        ``contracts/ogx-agent-api.md`` §3 (the string "null" for an unset
+        optional parameter; a bare string or a JSON array serialized as a
+        string for a list-typed parameter).
         """
         started = time.monotonic()
         spec = self._specs.get(name)
@@ -252,10 +279,16 @@ class ToolRegistry:
         if spec is None:
             return self._error_execution(name, arguments, f"Unknown tool: {name}", started)
         try:
-            parsed = spec.args_model.model_validate_json(arguments_json)
+            raw_arguments = json.loads(arguments_json)
+            parsed = spec.args_model.model_validate(
+                _normalize_tool_arguments(raw_arguments, spec.args_model)
+            )
             arguments = parsed.model_dump(exclude_none=True)
         except PydanticValidationError as exc:
             summary = _validation_summary(exc)
+            return self._error_execution(name, arguments, summary, started)
+        except json.JSONDecodeError as exc:
+            summary = f"invalid arguments for arguments: Invalid JSON: {exc.msg}"
             return self._error_execution(name, arguments, summary, started)
         try:
             result = await asyncio.wait_for(spec.execute(parsed), timeout=self._execution_timeout)
@@ -496,6 +529,70 @@ def _validation_summary(exc: PydanticValidationError) -> str:
     first = errors[0]
     location = ".".join(str(part) for part in first.get("loc", ()))
     return f"invalid arguments for {location or 'arguments'}: {first.get('msg', 'invalid value')}"
+
+
+def _normalize_tool_arguments(arguments: object, args_model: type[BaseModel]) -> object:
+    """Normalize provider-quirk argument shapes before strict validation.
+
+    OGX fronts arbitrary models, and quantized chat models have been observed
+    emitting the literal string ``"null"`` for every optional parameter they
+    mean to leave unset, a bare string where a list parameter is expected, and
+    a JSON array serialized as a string (the quirks recorded in
+    ``contracts/ogx-agent-api.md`` §3). All three shapes become what the model
+    meant before pydantic sees them; malformed JSON and genuinely invalid
+    values fail exactly as before. Scoped to tool arguments only — the strict
+    ``extra="forbid"`` HTTP surface keeps its no-coercion policy.
+    """
+    if not isinstance(arguments, dict):
+        return arguments
+    fields = args_model.model_fields
+    normalized: dict[str, JsonValue] = {}
+    for key, value in arguments.items():
+        if isinstance(value, str) and value.lower() == "null":
+            normalized[key] = None
+        elif isinstance(value, str) and key in fields and _accepts_list(fields[key].annotation):
+            normalized[key] = _decode_string_list(value)
+        else:
+            normalized[key] = value
+    return normalized
+
+
+def _decode_string_list(value: str) -> JsonValue:
+    """Repair a string emitted where a list-typed parameter is expected.
+
+    The value is decoded as JSON first: a stringified array (vLLM documents
+    this as a known Llama parser issue — "generating an array serialized as
+    string instead of an array") becomes the array itself, and a JSON string
+    (a double-encoded bare value) unwraps to a one-element list around the
+    decoded value. A bare string that is not valid JSON, or valid JSON of
+    another type, keeps the one-element-list fallback around the original
+    string.
+    """
+    try:
+        decoded: JsonValue = json.loads(value)
+    except json.JSONDecodeError:
+        return [value]
+    if isinstance(decoded, list):
+        return decoded
+    if isinstance(decoded, str):
+        return [decoded]
+    return [value]
+
+
+def _accepts_list(annotation: object) -> bool:
+    """Return True when a field annotation accepts a list value.
+
+    Unwraps ``Annotated`` and optional (``X | None``) layers, so ``list[str]``
+    and ``list[str] | None`` both count; a genuine union of alternatives
+    (``list[str] | list[int]``) does not.
+    """
+    origin = get_origin(annotation)
+    if origin is Annotated:
+        return _accepts_list(get_args(annotation)[0])
+    if origin is Union or origin is UnionType:
+        required = [arg for arg in get_args(annotation) if arg is not type(None)]
+        return len(required) == 1 and _accepts_list(required[0])
+    return origin is list
 
 
 def _elapsed_ms(started: float) -> int:

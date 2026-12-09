@@ -12,7 +12,7 @@
 NAMESPACE ?= telco-revenue-assurance-agent
 RELEASE ?= $(NAMESPACE)
 REGISTRY ?= quay.io
-VERSION ?= 0.1.0
+VERSION ?= 0.1.4
 LLM ?= llama-3-1-8b-instruct
 LLM_ID ?= meta-llama/Llama-3.1-8B-Instruct
 LLM_URL ?=

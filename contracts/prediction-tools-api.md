@@ -161,6 +161,13 @@ the domain I/O above.
 (`fetch_churn_features`), then apply the source experiment's preprocessing
 exactly:
 
+- The artifact's 14 features, in `features.json` order: `CallMinutes`,
+  `DataUsageGB`, `SMSCount`, `InternetSessions`, `TotalBillAmount`,
+  `PaymentStatus`, `LateFee`, `DiscountsApplied`, `SupportInteractionCount`,
+  `PrimaryIssueType`, `ResolutionTimeMinutes`, `SatisfactionScore`,
+  `EscalationFlag`, `SupportChannel`. The 11 numerics flow verbatim from the
+  extended `ChurnFeaturesRecord`; the store carries every one of them
+  (schema revision 002).
 - Ordinal maps: `PaymentStatus` {Paid: 0, Partial: 0.5, Unpaid: 1};
   `PrimaryIssueType` {"": 0, Billing: 0.7, Technical: 0.8, Service Quality:
   0.6}; `SupportChannel` {"": 0, Phone: 1, Chat: 0.5, Email: 0.2}.
@@ -174,9 +181,16 @@ exactly:
 
 **`predict_fraud`** — fetch transaction rows via data-api
 (`fetch_transactions`), then: `get_dummies(Plan_Type, drop_first=True)` +
-reindex to the artifact's `features.json` with fill 0. The bare estimator
-scores positionally — the reindex to the published column order is mandatory
-before sending (a permuted row silently mispredicts instead of erroring).
+reindex to the artifact's `features.json` with fill 0. The artifact's 12
+features are the source experiment's post-get_dummies columns
+(`Call_Duration` ... `Avg_Cost` plus `Plan_Type_prepaid`); the store carries
+the same source-experiment names verbatim (schema revision 002 reverted the
+three renames), so the record's fields map 1:1 onto the feature list. The
+store's plan vocabulary is {postpaid, prepaid} — exactly the experiment's —
+so the dummy comparison sets `Plan_Type_prepaid` = 1 for prepaid rows and 0
+for postpaid rows, as trained. The bare estimator scores positionally — the
+reindex to the published column order is mandatory before sending (a
+permuted row silently mispredicts instead of erroring).
 Build the V2 request per `contracts/fraud-inference.json`; P(fraud) for row i
 at `outputs[0].data[i*2+1]`.
 

@@ -21,6 +21,15 @@
 # creation for any model entry carrying a url, so a shared entry silently
 # deploys no model. The same key and id must be enabled in both subcharts.
 
+# --- Registry pull secrets ---------------------------------------------------
+# Optional: dockerconfigjson Secret names (created cluster-side in the target
+# namespace) used to pull the component images when they live in a private
+# registry (e.g. private quay.io repositories). Wired into every workload
+# pod spec and both ServingRuntimes. Empty by default — public registries
+# need nothing here. `make deploy PULL_SECRET=<name>` sets the first entry.
+global:
+  imagePullSecrets: []
+
 # --- PostgreSQL (pgvector) ---------------------------------------------------
 # The single shared relational store: the application schema (customers,
 # transactions, chat, scoring, seed marker) and OGX's runtime state. The
@@ -253,7 +262,7 @@ ui:
 database:
   # Alembic head shipped by packages/data; consumers gate on it before first
   # use. Bump together with a new migration revision.
-  expectedMigrationVersion: "001"
+  expectedMigrationVersion: "002"
   pool:
     size: "8"
     maxOverflow: "8"

@@ -218,4 +218,4 @@ async def test_partial_cache_hit_fetches_only_the_misses(
     assert mock.count(CHURN_INFER_PATH) == 2
     assert service.fetch_churn_features_calls == 2
     second_request = mock.bodies[1]
-    assert second_request["inputs"][0]["shape"] == [1, 4]
+    assert second_request["inputs"][0]["shape"] == [1, 14]

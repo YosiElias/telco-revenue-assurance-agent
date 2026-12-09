@@ -33,7 +33,7 @@ class DatabaseSettings(BaseAppSettings):
     db_pool_size: int = 8
     db_max_overflow: int = 8
     db_statement_timeout: int = 60000  # milliseconds
-    expected_migration_version: str = "001"
+    expected_migration_version: str = "002"
 
     @property
     def async_dsn(self) -> str:

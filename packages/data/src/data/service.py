@@ -401,6 +401,16 @@ class SqlAlchemyDataService:
             latest.c.PrimaryIssueType,
             latest.c.SupportChannel,
             latest.c.TotalBillAmount,
+            latest.c.CallMinutes,
+            latest.c.DataUsageGB,
+            latest.c.SMSCount,
+            latest.c.InternetSessions,
+            latest.c.LateFee,
+            latest.c.DiscountsApplied,
+            latest.c.SupportInteractionCount,
+            latest.c.ResolutionTimeMinutes,
+            latest.c.SatisfactionScore,
+            latest.c.EscalationFlag,
         )
         latest_by_customer: dict[str, ChurnFeaturesRecord] = {}
         for chunk in _chunked(unique_ids, self._chunk_size):
@@ -413,6 +423,16 @@ class SqlAlchemyDataService:
                     PrimaryIssueType=row.PrimaryIssueType,
                     SupportChannel=row.SupportChannel,
                     TotalBillAmount=row.TotalBillAmount,
+                    CallMinutes=row.CallMinutes,
+                    DataUsageGB=row.DataUsageGB,
+                    SMSCount=row.SMSCount,
+                    InternetSessions=row.InternetSessions,
+                    LateFee=row.LateFee,
+                    DiscountsApplied=row.DiscountsApplied,
+                    SupportInteractionCount=row.SupportInteractionCount,
+                    ResolutionTimeMinutes=row.ResolutionTimeMinutes,
+                    SatisfactionScore=row.SatisfactionScore,
+                    EscalationFlag=row.EscalationFlag,
                 )
         return [
             latest_by_customer[customer_id]

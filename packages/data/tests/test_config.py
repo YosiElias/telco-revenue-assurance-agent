@@ -116,10 +116,10 @@ class TestDatabaseSettings:
         assert settings.db_max_overflow == 8
         assert settings.db_statement_timeout == 60000
 
-    def test_expected_migration_version_defaults_to_001(
+    def test_expected_migration_version_defaults_to_002(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        assert _settings(monkeypatch).expected_migration_version == "001"
+        assert _settings(monkeypatch).expected_migration_version == "002"
 
 
 class TestSchemePinning:

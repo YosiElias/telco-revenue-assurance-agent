@@ -28,11 +28,24 @@ from predictions.v2 import post_v2_infer
 #: The V2 route segment (equals the InferenceService name).
 CHURN_MODEL_ROUTE = "churn-lgbm"
 
-#: The serving artifact's features.json column order (the reindex target).
+#: The serving artifact's features.json column order (the reindex target):
+#: the churn experiment's full trained-on feature set — 11 numerics carried
+#: verbatim from the store's latest-cycle row plus the 3 ordinal-mapped
+#: categoricals.
 CHURN_FEATURE_NAMES: tuple[str, ...] = (
+    "CallMinutes",
+    "DataUsageGB",
+    "SMSCount",
+    "InternetSessions",
     "TotalBillAmount",
     "PaymentStatus",
+    "LateFee",
+    "DiscountsApplied",
+    "SupportInteractionCount",
     "PrimaryIssueType",
+    "ResolutionTimeMinutes",
+    "SatisfactionScore",
+    "EscalationFlag",
     "SupportChannel",
 )
 
@@ -57,14 +70,25 @@ def build_churn_row(record: ChurnFeaturesRecord, feature_names: Sequence[str]) -
 
     The row's column set and order follow ``feature_names`` (the artifact's
     features.json) exactly: CustomerID and the date columns are dropped, the
-    ordinal-mapped columns are present, and any feature name the record does
-    not carry fills 0. Unmapped categorical values (impossible under the
-    generator's vocabulary) also fill 0.
+    11 numeric features flow verbatim from the record, the ordinal-mapped
+    columns are present, and any feature name the record does not carry
+    fills 0. Unmapped categorical values (impossible under the generator's
+    vocabulary) also fill 0.
     """
     values: dict[str, float] = {
+        "CallMinutes": record.CallMinutes,
+        "DataUsageGB": record.DataUsageGB,
+        "SMSCount": record.SMSCount,
+        "InternetSessions": record.InternetSessions,
         "TotalBillAmount": record.TotalBillAmount,
         "PaymentStatus": PAYMENT_STATUS_ORDINAL.get(record.PaymentStatus, 0.0),
+        "LateFee": record.LateFee,
+        "DiscountsApplied": record.DiscountsApplied,
+        "SupportInteractionCount": record.SupportInteractionCount,
         "PrimaryIssueType": PRIMARY_ISSUE_TYPE_ORDINAL.get(record.PrimaryIssueType, 0.0),
+        "ResolutionTimeMinutes": record.ResolutionTimeMinutes,
+        "SatisfactionScore": record.SatisfactionScore,
+        "EscalationFlag": record.EscalationFlag,
         "SupportChannel": SUPPORT_CHANNEL_ORDINAL.get(record.SupportChannel, 0.0),
     }
     return [values.get(name, 0.0) for name in feature_names]

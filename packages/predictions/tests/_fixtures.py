@@ -56,9 +56,38 @@ RECORDED_CHURN_REQUEST: dict[str, Any] = {
     "inputs": [
         {
             "name": "predict_input",
-            "shape": [2, 4],
+            "shape": [2, 14],
             "datatype": "FP64",
-            "data": [61.4, 0.0, 0.7, 0.5, 55.2, 1.0, 0.6, 0.2],
+            "data": [
+                245.0,
+                38.2,
+                120.0,
+                6.0,
+                61.4,
+                0.0,
+                0.0,
+                5.5,
+                2.0,
+                0.7,
+                45.0,
+                3.0,
+                0.0,
+                0.5,
+                180.5,
+                22.7,
+                95.0,
+                3.0,
+                55.2,
+                1.0,
+                4.5,
+                0.0,
+                4.0,
+                0.6,
+                90.0,
+                2.0,
+                1.0,
+                0.2,
+            ],
         }
     ],
     "outputs": [{"name": "predict_proba"}],
@@ -79,9 +108,9 @@ RECORDED_FRAUD_REQUEST: dict[str, Any] = {
     "inputs": [
         {
             "name": "predict_input",
-            "shape": [1, 13],
+            "shape": [1, 12],
             "datatype": "FP64",
-            "data": [12.5, 2.1, 4, 0, 1, 3.42, 0, 8.7, 12.1, 2.0, 3.31, 1, 0],
+            "data": [12.5, 2.1, 4, 0, 1, 3.42, 8.7, 0, 12.1, 2.0, 3.31, 1],
         }
     ],
     "outputs": [{"name": "predict_proba"}],
@@ -145,8 +174,18 @@ def _base_customer(customer_id: str) -> CustomerRecord:
         region="region-01",
         season="Winter",
         weather="Clear",
-        plan_type="Postpaid",
+        plan_type="postpaid",
         dollar_weight=10.0,
+        CallMinutes=200.0,
+        DataUsageGB=30.0,
+        SMSCount=100.0,
+        InternetSessions=5.0,
+        LateFee=0.0,
+        DiscountsApplied=0.0,
+        SupportInteractionCount=1.0,
+        ResolutionTimeMinutes=60.0,
+        SatisfactionScore=3.0,
+        EscalationFlag=0.0,
     )
 
 
@@ -157,6 +196,16 @@ def churn_customer(
     payment_status: str,
     primary_issue_type: str,
     support_channel: str,
+    call_minutes: float = 200.0,
+    data_usage_gb: float = 30.0,
+    sms_count: float = 100.0,
+    internet_sessions: float = 5.0,
+    late_fee: float = 0.0,
+    discounts_applied: float = 0.0,
+    support_interaction_count: float = 1.0,
+    resolution_time_minutes: float = 60.0,
+    satisfaction_score: float = 3.0,
+    escalation_flag: float = 0.0,
 ) -> CustomerRecord:
     """A customer whose latest cycle row carries the given churn features."""
     return _base_customer(customer_id).model_copy(
@@ -165,6 +214,16 @@ def churn_customer(
             "PaymentStatus": payment_status,
             "PrimaryIssueType": primary_issue_type,
             "SupportChannel": support_channel,
+            "CallMinutes": call_minutes,
+            "DataUsageGB": data_usage_gb,
+            "SMSCount": sms_count,
+            "InternetSessions": internet_sessions,
+            "LateFee": late_fee,
+            "DiscountsApplied": discounts_applied,
+            "SupportInteractionCount": support_interaction_count,
+            "ResolutionTimeMinutes": resolution_time_minutes,
+            "SatisfactionScore": satisfaction_score,
+            "EscalationFlag": escalation_flag,
         }
     )
 
@@ -189,7 +248,7 @@ def qoe_customer(
 
 
 def recorded_fraud_transaction(transaction_id: int = 1001) -> TransactionRecord:
-    """The transaction behind the fraud contract's recorded [1, 13] request."""
+    """The transaction behind the fraud contract's recorded [1, 12] request."""
     return TransactionRecord(
         id=transaction_id,
         customer_id="CUST-FRAUD-1",
@@ -197,14 +256,14 @@ def recorded_fraud_transaction(transaction_id: int = 1001) -> TransactionRecord:
         Data_Usage=2.1,
         Sms_Count=4,
         Roaming_Indicator=0,
-        Mobile_Wallet_Use=1,
+        MobileWallet_Use=1,
         Cost=3.42,
-        Pin_Issues=0,
-        Location_Distance=8.7,
+        Personal_Pin_Used=0,
+        Cellular_Location_Distance=8.7,
         Avg_Call_Duration=12.1,
         Avg_Data_Usage=2.0,
         Avg_Cost=3.31,
-        Plan_Type="Premium",
+        Plan_Type="prepaid",
         Fraud=0,
     )
 
@@ -216,6 +275,16 @@ def churn_features_record(
     payment_status: str,
     primary_issue_type: str,
     support_channel: str,
+    call_minutes: float = 200.0,
+    data_usage_gb: float = 30.0,
+    sms_count: float = 100.0,
+    internet_sessions: float = 5.0,
+    late_fee: float = 0.0,
+    discounts_applied: float = 0.0,
+    support_interaction_count: float = 1.0,
+    resolution_time_minutes: float = 60.0,
+    satisfaction_score: float = 3.0,
+    escalation_flag: float = 0.0,
 ) -> ChurnFeaturesRecord:
     """A churn-features row for direct (builder-level) tests."""
     return ChurnFeaturesRecord(
@@ -225,6 +294,16 @@ def churn_features_record(
         PrimaryIssueType=primary_issue_type,
         SupportChannel=support_channel,
         TotalBillAmount=total_bill_amount,
+        CallMinutes=call_minutes,
+        DataUsageGB=data_usage_gb,
+        SMSCount=sms_count,
+        InternetSessions=internet_sessions,
+        LateFee=late_fee,
+        DiscountsApplied=discounts_applied,
+        SupportInteractionCount=support_interaction_count,
+        ResolutionTimeMinutes=resolution_time_minutes,
+        SatisfactionScore=satisfaction_score,
+        EscalationFlag=escalation_flag,
     )
 
 
@@ -249,6 +328,16 @@ CHURN_CUSTOMER_1 = churn_customer(
     payment_status="Paid",
     primary_issue_type="Billing",
     support_channel="Chat",
+    call_minutes=245.0,
+    data_usage_gb=38.2,
+    sms_count=120.0,
+    internet_sessions=6.0,
+    late_fee=0.0,
+    discounts_applied=5.5,
+    support_interaction_count=2.0,
+    resolution_time_minutes=45.0,
+    satisfaction_score=3.0,
+    escalation_flag=0.0,
 )
 
 #: The customer behind the recorded churn request's second row.
@@ -258,6 +347,16 @@ CHURN_CUSTOMER_2 = churn_customer(
     payment_status="Unpaid",
     primary_issue_type="Service Quality",
     support_channel="Email",
+    call_minutes=180.5,
+    data_usage_gb=22.7,
+    sms_count=95.0,
+    internet_sessions=3.0,
+    late_fee=4.5,
+    discounts_applied=0.0,
+    support_interaction_count=4.0,
+    resolution_time_minutes=90.0,
+    satisfaction_score=2.0,
+    escalation_flag=1.0,
 )
 
 #: The customer behind the recorded QoE request.

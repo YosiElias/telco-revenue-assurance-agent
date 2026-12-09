@@ -38,7 +38,9 @@ SYSTEM_PROMPT = (
     "predict_churn, predict_fraud, predict_qoe and fetch_customer_data. Always ground answers "
     "in tool results; never invent customer data. Bulky fetch results arrive as a compact "
     "reference with a preview - summarize from the preview and re-run the tool with narrower "
-    "filters when you need more rows."
+    "filters when you need more rows. When calling tools, array parameters take JSON arrays "
+    "(never a bare string), and parameters you do not need must be omitted entirely - never "
+    "pass the string 'null'."
 )
 
 _LOGGER = logging.getLogger(__name__)

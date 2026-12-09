@@ -48,6 +48,18 @@ CHURN_REQUIRED_COLUMNS: tuple[str, ...] = (
     "SupportChannel",
     "TotalBillAmount",
     "HasChurned",
+    # The churn model's remaining trained-on features: every column the
+    # store must carry for prediction.
+    "CallMinutes",
+    "DataUsageGB",
+    "SMSCount",
+    "InternetSessions",
+    "LateFee",
+    "DiscountsApplied",
+    "SupportInteractionCount",
+    "ResolutionTimeMinutes",
+    "SatisfactionScore",
+    "EscalationFlag",
 )
 RAFM_REQUIRED_COLUMNS: tuple[str, ...] = (
     "Call_Duration",

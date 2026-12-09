@@ -56,6 +56,18 @@ class CustomerSpec:
     weather: str
     plan_type: str
     dollar_weight: float
+    # The churn model's remaining features (schema revision 002): neutral
+    # defaults, overridden per spec where a test cares.
+    CallMinutes: float = 200.0
+    DataUsageGB: float = 30.0
+    SMSCount: float = 100.0
+    InternetSessions: float = 5.0
+    LateFee: float = 0.0
+    DiscountsApplied: float = 0.0
+    SupportInteractionCount: float = 1.0
+    ResolutionTimeMinutes: float = 60.0
+    SatisfactionScore: float = 3.0
+    EscalationFlag: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -65,10 +77,10 @@ class TransactionSpec:
     Data_Usage: float
     Sms_Count: int
     Roaming_Indicator: int
-    Mobile_Wallet_Use: int
+    MobileWallet_Use: int
     Cost: float
-    Pin_Issues: int
-    Location_Distance: float
+    Personal_Pin_Used: int
+    Cellular_Location_Distance: float
     Avg_Call_Duration: float
     Avg_Data_Usage: float
     Avg_Cost: float
@@ -226,10 +238,10 @@ TRANSACTION_SPECS: tuple[TransactionSpec, ...] = (
         Data_Usage=1.5,
         Sms_Count=5,
         Roaming_Indicator=0,
-        Mobile_Wallet_Use=1,
+        MobileWallet_Use=1,
         Cost=20.0,
-        Pin_Issues=0,
-        Location_Distance=3.2,
+        Personal_Pin_Used=0,
+        Cellular_Location_Distance=3.2,
         Avg_Call_Duration=9.5,
         Avg_Data_Usage=1.4,
         Avg_Cost=19.0,
@@ -242,10 +254,10 @@ TRANSACTION_SPECS: tuple[TransactionSpec, ...] = (
         Data_Usage=8.8,
         Sms_Count=42,
         Roaming_Indicator=1,
-        Mobile_Wallet_Use=0,
+        MobileWallet_Use=0,
         Cost=88.0,
-        Pin_Issues=3,
-        Location_Distance=51.7,
+        Personal_Pin_Used=3,
+        Cellular_Location_Distance=51.7,
         Avg_Call_Duration=11.0,
         Avg_Data_Usage=1.6,
         Avg_Cost=21.0,
@@ -258,10 +270,10 @@ TRANSACTION_SPECS: tuple[TransactionSpec, ...] = (
         Data_Usage=0.5,
         Sms_Count=2,
         Roaming_Indicator=0,
-        Mobile_Wallet_Use=0,
+        MobileWallet_Use=0,
         Cost=7.5,
-        Pin_Issues=0,
-        Location_Distance=1.1,
+        Personal_Pin_Used=0,
+        Cellular_Location_Distance=1.1,
         Avg_Call_Duration=5.2,
         Avg_Data_Usage=0.6,
         Avg_Cost=7.4,
@@ -274,10 +286,10 @@ TRANSACTION_SPECS: tuple[TransactionSpec, ...] = (
         Data_Usage=4.0,
         Sms_Count=30,
         Roaming_Indicator=1,
-        Mobile_Wallet_Use=1,
+        MobileWallet_Use=1,
         Cost=45.0,
-        Pin_Issues=2,
-        Location_Distance=12.3,
+        Personal_Pin_Used=2,
+        Cellular_Location_Distance=12.3,
         Avg_Call_Duration=20.0,
         Avg_Data_Usage=2.0,
         Avg_Cost=15.0,
@@ -294,6 +306,22 @@ def _derived_dates(cycle_start: date) -> tuple[date, date, date]:
         cycle_start + timedelta(days=30),
         cycle_start + timedelta(days=20),
     )
+
+
+def _churn_feature_fields(spec: CustomerSpec) -> dict[str, float]:
+    """The churn model's feature fields, shared by the ORM and record builders."""
+    return {
+        "CallMinutes": spec.CallMinutes,
+        "DataUsageGB": spec.DataUsageGB,
+        "SMSCount": spec.SMSCount,
+        "InternetSessions": spec.InternetSessions,
+        "LateFee": spec.LateFee,
+        "DiscountsApplied": spec.DiscountsApplied,
+        "SupportInteractionCount": spec.SupportInteractionCount,
+        "ResolutionTimeMinutes": spec.ResolutionTimeMinutes,
+        "SatisfactionScore": spec.SatisfactionScore,
+        "EscalationFlag": spec.EscalationFlag,
+    }
 
 
 def make_customer(spec: CustomerSpec) -> Customer:
@@ -316,6 +344,7 @@ def make_customer(spec: CustomerSpec) -> Customer:
         weather=spec.weather,
         plan_type=spec.plan_type,
         dollar_weight=spec.dollar_weight,
+        **_churn_feature_fields(spec),
     )
 
 
@@ -339,6 +368,7 @@ def customer_record(spec: CustomerSpec) -> CustomerRecord:
         weather=spec.weather,
         plan_type=spec.plan_type,
         dollar_weight=spec.dollar_weight,
+        **_churn_feature_fields(spec),
     )
 
 
@@ -350,10 +380,10 @@ def transaction_record(spec: TransactionSpec, transaction_id: int) -> Transactio
         Data_Usage=spec.Data_Usage,
         Sms_Count=spec.Sms_Count,
         Roaming_Indicator=spec.Roaming_Indicator,
-        Mobile_Wallet_Use=spec.Mobile_Wallet_Use,
+        MobileWallet_Use=spec.MobileWallet_Use,
         Cost=spec.Cost,
-        Pin_Issues=spec.Pin_Issues,
-        Location_Distance=spec.Location_Distance,
+        Personal_Pin_Used=spec.Personal_Pin_Used,
+        Cellular_Location_Distance=spec.Cellular_Location_Distance,
         Avg_Call_Duration=spec.Avg_Call_Duration,
         Avg_Data_Usage=spec.Avg_Data_Usage,
         Avg_Cost=spec.Avg_Cost,
@@ -370,10 +400,10 @@ def make_transaction(spec: TransactionSpec) -> Transaction:
         Data_Usage=record.Data_Usage,
         Sms_Count=record.Sms_Count,
         Roaming_Indicator=record.Roaming_Indicator,
-        Mobile_Wallet_Use=record.Mobile_Wallet_Use,
+        MobileWallet_Use=record.MobileWallet_Use,
         Cost=record.Cost,
-        Pin_Issues=record.Pin_Issues,
-        Location_Distance=record.Location_Distance,
+        Personal_Pin_Used=record.Personal_Pin_Used,
+        Cellular_Location_Distance=record.Cellular_Location_Distance,
         Avg_Call_Duration=record.Avg_Call_Duration,
         Avg_Data_Usage=record.Avg_Data_Usage,
         Avg_Cost=record.Avg_Cost,

@@ -123,16 +123,17 @@ def test_churn_labels_and_source_features_are_verbatim() -> None:
     # Churn labels: every cycle row keeps its source value, never rewritten.
     assert store.customers["Churn"].tolist() == sources.churn["HasChurned"].astype(int).tolist()
 
-    # RAFM numeric features: row-for-row identical to the source.
+    # RAFM numeric features: row-for-row identical to the source (the
+    # store's names are the source's names verbatim).
     for source_name, store_name in (
         ("Call_Duration", "Call_Duration"),
         ("Data_Usage", "Data_Usage"),
         ("Sms_Count", "Sms_Count"),
         ("Roaming_Indicator", "Roaming_Indicator"),
-        ("MobileWallet_Use", "Mobile_Wallet_Use"),
+        ("MobileWallet_Use", "MobileWallet_Use"),
         ("Cost", "Cost"),
-        ("Cellular_Location_Distance", "Location_Distance"),
-        ("Personal_Pin_Used", "Pin_Issues"),
+        ("Cellular_Location_Distance", "Cellular_Location_Distance"),
+        ("Personal_Pin_Used", "Personal_Pin_Used"),
         ("Avg_Call_Duration", "Avg_Call_Duration"),
         ("Avg_Data_Usage", "Avg_Data_Usage"),
         ("Avg_Cost", "Avg_Cost"),

@@ -36,7 +36,7 @@ from data import DatabaseSettings
 settings = DatabaseSettings()  # startup only; raises naming the missing variable
 settings.async_dsn  # postgresql+asyncpg://...
 settings.sync_dsn  # postgresql+psycopg2://... (Alembic only)
-settings.expected_migration_version  # "001"
+settings.expected_migration_version  # "002"
 ```
 
 ## Engine, sessions, and gating

@@ -1,7 +1,7 @@
 """predict_fraud against recorded KServe V2 fixtures (protocol hiding).
 
-The fraud contract's examples are the recorded fixtures: the [1, 13] request
-whose row maps 1:1 onto the 13-name features.json (get_dummies with
+The fraud contract's examples are the recorded fixtures: the [1, 12] request
+whose row maps 1:1 onto the 12-name features.json (get_dummies with
 drop_first applied), and the predict_proba response whose positive class
 sits at data[i*2+1]. The bare estimator scores positionally, so the
 positional reindex parity is asserted directly.
@@ -28,13 +28,13 @@ from common.errors import UpstreamDependency, UpstreamUnavailableError
 from predictions import FraudPrediction, predict_fraud
 from predictions.fraud import FRAUD_FEATURE_NAMES, build_fraud_row
 
-_RECORDED_ROW = [12.5, 2.1, 4, 0, 1, 3.42, 0, 8.7, 12.1, 2.0, 3.31, 1, 0]
+_RECORDED_ROW = [12.5, 2.1, 4, 0, 1, 3.42, 8.7, 0, 12.1, 2.0, 3.31, 1]
 
 
 async def test_builds_the_recorded_v2_request_body(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The wire request matches the contract's recorded [1, 13] example."""
+    """The wire request matches the contract's recorded [1, 12] example."""
     mock = ModelEndpointMock()
     mock.route(FRAUD_INFER_PATH, recorded_response(RECORDED_FRAUD_RESPONSE))
     await start_test_runtime(
@@ -74,12 +74,11 @@ async def test_parses_the_recorded_response_into_domain_result(
 @pytest.mark.parametrize(
     ("plan_type", "expected_row"),
     [
-        ("Premium", _RECORDED_ROW),
-        ("Standard", [12.5, 2.1, 4, 0, 1, 3.42, 0, 8.7, 12.1, 2.0, 3.31, 0, 1]),
-        # The dropped-first category and unseen categories fill 0 in every
-        # dummy column — exactly what get_dummies + reindex produce.
-        ("Basic", [12.5, 2.1, 4, 0, 1, 3.42, 0, 8.7, 12.1, 2.0, 3.31, 0, 0]),
-        ("Enterprise", [12.5, 2.1, 4, 0, 1, 3.42, 0, 8.7, 12.1, 2.0, 3.31, 0, 0]),
+        ("prepaid", _RECORDED_ROW),
+        ("postpaid", [12.5, 2.1, 4, 0, 1, 3.42, 8.7, 0, 12.1, 2.0, 3.31, 0]),
+        # Unseen categories fill 0 in the dummy column — exactly what
+        # get_dummies + reindex produce for anything outside the vocabulary.
+        ("Enterprise", [12.5, 2.1, 4, 0, 1, 3.42, 8.7, 0, 12.1, 2.0, 3.31, 0]),
     ],
 )
 def test_get_dummies_reindex_parity(plan_type: str, expected_row: list[float]) -> None:
@@ -93,8 +92,8 @@ def test_get_dummies_reindex_parity(plan_type: str, expected_row: list[float]) -
     [
         (FRAUD_FEATURE_NAMES, _RECORDED_ROW),
         (
-            ("Plan_Type_Standard", "Cost", "Plan_Type_Premium", "Sms_Count"),
-            [0.0, 3.42, 1.0, 4.0],
+            ("Plan_Type_prepaid", "Cost", "Personal_Pin_Used", "Sms_Count"),
+            [1.0, 3.42, 0.0, 4.0],
         ),
         (("Cost", "UnheardColumn"), [3.42, 0.0]),
     ],

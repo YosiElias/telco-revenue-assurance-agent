@@ -29,9 +29,12 @@
           "inputs": [
             {
               "name": "predict_input",
-              "shape": [2, 4],
+              "shape": [2, 14],
               "datatype": "FP64",
-              "data": [61.4, 0.0, 0.7, 0.5, 55.2, 1.0, 0.6, 0.2]
+              "data": [
+                245.0, 38.2, 120.0, 6.0, 61.4, 0.0, 0.0, 5.5, 2.0, 0.7, 45.0, 3.0, 0.0, 0.5,
+                180.5, 22.7, 95.0, 3.0, 55.2, 1.0, 4.5, 0.0, 4.0, 0.6, 90.0, 2.0, 1.0, 0.2
+              ]
             }
           ],
           "outputs": [{ "name": "predict_proba" }]
@@ -130,7 +133,22 @@
       "minItems": 1,
       "uniqueItems": true,
       "examples": [
-        ["TotalBillAmount", "PaymentStatus", "PrimaryIssueType", "SupportChannel"]
+        [
+          "CallMinutes",
+          "DataUsageGB",
+          "SMSCount",
+          "InternetSessions",
+          "TotalBillAmount",
+          "PaymentStatus",
+          "LateFee",
+          "DiscountsApplied",
+          "SupportInteractionCount",
+          "PrimaryIssueType",
+          "ResolutionTimeMinutes",
+          "SatisfactionScore",
+          "EscalationFlag",
+          "SupportChannel"
+        ]
       ]
     },
     "ModelSettings": {

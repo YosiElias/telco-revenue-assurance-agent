@@ -17,6 +17,10 @@ spec:
         {{- include "telco.selectorLabels" (dict "Chart" .Chart "Release" .Release "component" $component) | nindent 8 }}
     spec:
       serviceAccountName: {{ include "telco.api.serviceAccountName" . }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       automountServiceAccountToken: {{ .Values.auth.enabled }}
       securityContext:
         runAsNonRoot: true

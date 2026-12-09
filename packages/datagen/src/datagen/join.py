@@ -57,6 +57,16 @@ CHURN_COLUMN_MAP: dict[str, str] = {
     "SupportChannel": "SupportChannel",
     "TotalBillAmount": "TotalBillAmount",
     "HasChurned": "Churn",
+    "CallMinutes": "CallMinutes",
+    "DataUsageGB": "DataUsageGB",
+    "SMSCount": "SMSCount",
+    "InternetSessions": "InternetSessions",
+    "LateFee": "LateFee",
+    "DiscountsApplied": "DiscountsApplied",
+    "SupportInteractionCount": "SupportInteractionCount",
+    "ResolutionTimeMinutes": "ResolutionTimeMinutes",
+    "SatisfactionScore": "SatisfactionScore",
+    "EscalationFlag": "EscalationFlag",
 }
 CHURN_DATE_COLUMNS: tuple[str, ...] = (
     "BillingCycleStart",
@@ -65,18 +75,19 @@ CHURN_DATE_COLUMNS: tuple[str, ...] = (
     "LastInteractionDate",
 )
 
-#: Source (RAFM) columns -> store column names. The three renames are the
-#: frozen schema's names for the experiment's columns.
+#: Source (RAFM) columns -> store column names. The mapping is the identity:
+#: every RAFM column keeps its source-experiment name verbatim (the schema's
+#: naming rule; the fraud model's trained feature list uses the same names).
 RAFM_COLUMN_MAP: dict[str, str] = {
     "Call_Duration": "Call_Duration",
     "Data_Usage": "Data_Usage",
     "Sms_Count": "Sms_Count",
     "Roaming_Indicator": "Roaming_Indicator",
-    "MobileWallet_Use": "Mobile_Wallet_Use",
+    "MobileWallet_Use": "MobileWallet_Use",
     "Plan_Type": "Plan_Type",
     "Cost": "Cost",
-    "Cellular_Location_Distance": "Location_Distance",
-    "Personal_Pin_Used": "Pin_Issues",
+    "Cellular_Location_Distance": "Cellular_Location_Distance",
+    "Personal_Pin_Used": "Personal_Pin_Used",
     "Avg_Call_Duration": "Avg_Call_Duration",
     "Avg_Data_Usage": "Avg_Data_Usage",
     "Avg_Cost": "Avg_Cost",
@@ -102,6 +113,16 @@ CHURN_FILL_COLUMNS: tuple[str, ...] = (
     "SupportChannel",
     "TotalBillAmount",
     "HasChurned",
+    "CallMinutes",
+    "DataUsageGB",
+    "SMSCount",
+    "InternetSessions",
+    "LateFee",
+    "DiscountsApplied",
+    "SupportInteractionCount",
+    "ResolutionTimeMinutes",
+    "SatisfactionScore",
+    "EscalationFlag",
 )
 RAFM_FILL_COLUMNS: tuple[str, ...] = tuple(RAFM_COLUMN_MAP)
 
@@ -239,6 +260,22 @@ def _coerce_churn(values: pd.Series) -> pd.Series:
     return mapped.astype(int)
 
 
+def _coerce_escalation(values: pd.Series) -> pd.Series:
+    """Coerce the source EscalationFlag to 0/1 floats, rejecting garbage."""
+    if pd.api.types.is_bool_dtype(values):
+        return values.astype(int).astype(float)
+    mapped = (
+        values.astype("string")
+        .str.strip()
+        .str.lower()
+        .map({"true": 1, "false": 0, "1": 1, "0": 0, "1.0": 1, "0.0": 0})
+    )
+    if mapped.isna().any():
+        message = "EscalationFlag values must be boolean (true/false or 0/1)"
+        raise ValidationError(message)
+    return mapped.astype(int).astype(float)
+
+
 def _parse_dates(frame: pd.DataFrame, columns: tuple[str, ...]) -> dict[str, pd.Series]:
     """Parse ISO date strings to ``datetime.date`` values, naming failures."""
     parsed: dict[str, pd.Series] = {}
@@ -278,6 +315,20 @@ def assemble_customers(
             "SupportChannel": churn["SupportChannel"].astype(str),
             "TotalBillAmount": bills,
             "Churn": _coerce_churn(churn["HasChurned"]).to_numpy(),
+            # The churn model's remaining trained-on features, carried
+            # verbatim from the source dataset (their source names).
+            "CallMinutes": pd.to_numeric(churn["CallMinutes"]).astype(float),
+            "DataUsageGB": pd.to_numeric(churn["DataUsageGB"]).astype(float),
+            "SMSCount": pd.to_numeric(churn["SMSCount"]).astype(float),
+            "InternetSessions": pd.to_numeric(churn["InternetSessions"]).astype(float),
+            "LateFee": pd.to_numeric(churn["LateFee"]).astype(float),
+            "DiscountsApplied": pd.to_numeric(churn["DiscountsApplied"]).astype(float),
+            "SupportInteractionCount": pd.to_numeric(churn["SupportInteractionCount"]).astype(
+                float
+            ),
+            "ResolutionTimeMinutes": pd.to_numeric(churn["ResolutionTimeMinutes"]).astype(float),
+            "SatisfactionScore": pd.to_numeric(churn["SatisfactionScore"]).astype(float),
+            "EscalationFlag": _coerce_escalation(churn["EscalationFlag"]).to_numpy(),
         }
     )
     per_customer = geo.customers.set_index("CustomerID")
@@ -299,10 +350,12 @@ def assemble_transactions(rafm: pd.DataFrame, tx_customer: np.ndarray) -> pd.Dat
             "Data_Usage": pd.to_numeric(rafm["Data_Usage"]).astype(float),
             "Sms_Count": pd.to_numeric(rafm["Sms_Count"]).astype(int),
             "Roaming_Indicator": pd.to_numeric(rafm["Roaming_Indicator"]).astype(int),
-            "Mobile_Wallet_Use": pd.to_numeric(rafm["MobileWallet_Use"]).astype(int),
+            "MobileWallet_Use": pd.to_numeric(rafm["MobileWallet_Use"]).astype(int),
             "Cost": pd.to_numeric(rafm["Cost"]).astype(float),
-            "Pin_Issues": pd.to_numeric(rafm["Personal_Pin_Used"]).astype(int),
-            "Location_Distance": pd.to_numeric(rafm["Cellular_Location_Distance"]).astype(float),
+            "Personal_Pin_Used": pd.to_numeric(rafm["Personal_Pin_Used"]).astype(int),
+            "Cellular_Location_Distance": pd.to_numeric(rafm["Cellular_Location_Distance"]).astype(
+                float
+            ),
             "Avg_Call_Duration": pd.to_numeric(rafm["Avg_Call_Duration"]).astype(float),
             "Avg_Data_Usage": pd.to_numeric(rafm["Avg_Data_Usage"]).astype(float),
             "Avg_Cost": pd.to_numeric(rafm["Avg_Cost"]).astype(float),

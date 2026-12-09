@@ -52,7 +52,7 @@ class DatabaseManager:
 - The DSN is assembled from `POSTGRES_*` in exactly one place (`config.py`) as
   `postgresql+asyncpg://`; the sync variant for Alembic is derived there too.
   No DSN string rewriting anywhere.
-- Consumers gate on `EXPECTED_MIGRATION_VERSION` (default `"001"`) via
+- Consumers gate on `EXPECTED_MIGRATION_VERSION` (default `"002"`) via
   `wait_for_migration` before first use: the backend before serving, the
   migration/seed Jobs before their work.
 - `health_check()` (below) is bounded — it fails within a timeout against an
@@ -85,6 +85,16 @@ class CustomerRecord(BaseModel):
     weather: str
     plan_type: str
     dollar_weight: float            # mean TotalBillAmount across the customer's cycles
+    CallMinutes: float              # churn model features (features.json order)
+    DataUsageGB: float
+    SMSCount: float
+    InternetSessions: float
+    LateFee: float
+    DiscountsApplied: float
+    SupportInteractionCount: float
+    ResolutionTimeMinutes: float
+    SatisfactionScore: float
+    EscalationFlag: float           # 0.0 | 1.0
 
 class TransactionRecord(BaseModel):
     id: int                         # the transaction reference (BIGINT identity)
@@ -93,14 +103,14 @@ class TransactionRecord(BaseModel):
     Data_Usage: float
     Sms_Count: int
     Roaming_Indicator: int          # 0 | 1
-    Mobile_Wallet_Use: int          # 0 | 1
+    MobileWallet_Use: int           # 0 | 1
     Cost: float
-    Pin_Issues: int
-    Location_Distance: float
+    Personal_Pin_Used: int
+    Cellular_Location_Distance: float
     Avg_Call_Duration: float
     Avg_Data_Usage: float
     Avg_Cost: float
-    Plan_Type: str
+    Plan_Type: str                  # "postpaid" | "prepaid"
     Fraud: int                      # 0 | 1 (source label)
 
 class ChurnFeaturesRecord(BaseModel):
@@ -113,6 +123,16 @@ class ChurnFeaturesRecord(BaseModel):
     PrimaryIssueType: str
     SupportChannel: str
     TotalBillAmount: float
+    CallMinutes: float              # the churn model's remaining features
+    DataUsageGB: float
+    SMSCount: float
+    InternetSessions: float
+    LateFee: float
+    DiscountsApplied: float
+    SupportInteractionCount: float
+    ResolutionTimeMinutes: float
+    SatisfactionScore: float
+    EscalationFlag: float           # 0.0 | 1.0
 
 class CustomerLocationRecord(BaseModel):
     """Per-customer QoE inputs for predict_qoe."""
@@ -331,8 +351,8 @@ backend validates and returns a `role: tool` error result otherwise):
 ```json
 {
   "customer_ids": ["CUST-100234"],
-  "region": "region-07",
-  "plan_type": "Postpaid",
+  "region": "CC",
+  "plan_type": "postpaid",
   "churn_label": 1,
   "table": "customers",
   "fields": ["CustomerID", "region", "dollar_weight"]
@@ -354,7 +374,7 @@ protocol; the full row set never flows to the LLM):
   "table": "customers",
   "row_count": 4231,
   "truncated": true,
-  "preview": [ { "CustomerID": "CUST-100234", "region": "region-07", "dollar_weight": 61.4 } ],
+  "preview": [ { "CustomerID": "CUST-100234", "region": "CC", "dollar_weight": 61.4 } ],
   "message": "[Result truncated due to size] 4231 rows matched, showing the first 10; the full payload is retrievable by result_id."
 }
 ```

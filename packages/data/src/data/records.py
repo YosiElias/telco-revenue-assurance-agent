@@ -47,6 +47,16 @@ class CustomerRecord(BaseModel):
     weather: str | None = None
     plan_type: str | None = None
     dollar_weight: float | None = None
+    CallMinutes: float | None = None
+    DataUsageGB: float | None = None
+    SMSCount: float | None = None
+    InternetSessions: float | None = None
+    LateFee: float | None = None
+    DiscountsApplied: float | None = None
+    SupportInteractionCount: float | None = None
+    ResolutionTimeMinutes: float | None = None
+    SatisfactionScore: float | None = None
+    EscalationFlag: float | None = None
 
 
 class TransactionRecord(BaseModel):
@@ -58,10 +68,10 @@ class TransactionRecord(BaseModel):
     Data_Usage: float | None = None
     Sms_Count: int | None = None
     Roaming_Indicator: int | None = None
-    Mobile_Wallet_Use: int | None = None
+    MobileWallet_Use: int | None = None
     Cost: float | None = None
-    Pin_Issues: int | None = None
-    Location_Distance: float | None = None
+    Personal_Pin_Used: int | None = None
+    Cellular_Location_Distance: float | None = None
     Avg_Call_Duration: float | None = None
     Avg_Data_Usage: float | None = None
     Avg_Cost: float | None = None
@@ -83,6 +93,16 @@ class ChurnFeaturesRecord(BaseModel):
     PrimaryIssueType: str
     SupportChannel: str
     TotalBillAmount: float
+    CallMinutes: float
+    DataUsageGB: float
+    SMSCount: float
+    InternetSessions: float
+    LateFee: float
+    DiscountsApplied: float
+    SupportInteractionCount: float
+    ResolutionTimeMinutes: float
+    SatisfactionScore: float
+    EscalationFlag: float
 
 
 class CustomerLocationRecord(BaseModel):

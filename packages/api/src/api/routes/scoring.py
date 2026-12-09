@@ -109,7 +109,15 @@ async def list_scoring_runs(
 ) -> list[ScoringRunSummary]:
     """List scoring runs, most recent first."""
     runs = await service.list_scoring_runs()
-    return [ScoringRunSummary.model_validate(run.model_dump()) for run in runs]
+    # ScoringRunSummary is the one api schema that is a deliberate projection
+    # of the 9-field record, so project before validating — the record's
+    # detail-only fields are extra-forbidden on the summary model.
+    return [
+        ScoringRunSummary.model_validate(
+            run.model_dump(include={"run_id", "status", "created_at", "finished_at"})
+        )
+        for run in runs
+    ]
 
 
 @router.get(

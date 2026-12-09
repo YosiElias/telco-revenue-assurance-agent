@@ -1,6 +1,6 @@
 """predict_churn against recorded KServe V2 fixtures (protocol hiding).
 
-The churn contract's examples are the recorded fixtures: the [2, 4] request
+The churn contract's examples are the recorded fixtures: the [2, 14] request
 built from two customers' latest-cycle rows, and the predict_proba response
 whose positive class sits at data[i*2+1]. Every test drives the real tool
 through the mocked transport; the domain results carry no protocol detail.
@@ -37,7 +37,35 @@ _RECORD = churn_features_record(
     payment_status="Paid",
     primary_issue_type="Billing",
     support_channel="Chat",
+    call_minutes=245.0,
+    data_usage_gb=38.2,
+    sms_count=120.0,
+    internet_sessions=6.0,
+    late_fee=0.0,
+    discounts_applied=5.5,
+    support_interaction_count=2.0,
+    resolution_time_minutes=45.0,
+    satisfaction_score=3.0,
+    escalation_flag=0.0,
 )
+
+#: The record's full 14-feature row in features.json order.
+_RECORDED_ROW = [
+    245.0,
+    38.2,
+    120.0,
+    6.0,
+    61.4,
+    0.0,
+    0.0,
+    5.5,
+    2.0,
+    0.7,
+    45.0,
+    3.0,
+    0.0,
+    0.5,
+]
 
 
 async def test_builds_the_recorded_v2_request_body(
@@ -91,7 +119,7 @@ async def test_parses_the_recorded_response_into_domain_results(
     [
         (
             CHURN_FEATURE_NAMES,
-            [61.4, 0.0, 0.7, 0.5],
+            _RECORDED_ROW,
         ),
         (
             ("SupportChannel", "TotalBillAmount", "PaymentStatus", "PrimaryIssueType"),
@@ -113,19 +141,19 @@ def test_request_rows_follow_the_features_json_order(
 def test_dropped_and_ordinal_columns_in_the_built_row() -> None:
     """CustomerID and the date columns are absent; ordinal maps are applied."""
     row = build_churn_row(_RECORD, CHURN_FEATURE_NAMES)
-    assert row == [61.4, 0.0, 0.7, 0.5]
+    assert row == _RECORDED_ROW
+    # The three ordinal-mapped columns sit at their features.json positions.
+    assert row[CHURN_FEATURE_NAMES.index("PaymentStatus")] == 0.0
+    assert row[CHURN_FEATURE_NAMES.index("PrimaryIssueType")] == 0.7
+    assert row[CHURN_FEATURE_NAMES.index("SupportChannel")] == 0.5
 
 
 def test_unmapped_categorical_value_fills_zero() -> None:
     """A value outside the source experiment's vocabulary fills 0."""
-    record = churn_features_record(
-        "CUST-CHURN-3",
-        total_bill_amount=61.4,
-        payment_status="Deferred",
-        primary_issue_type="Billing",
-        support_channel="Chat",
-    )
-    assert build_churn_row(record, CHURN_FEATURE_NAMES) == [61.4, 0.0, 0.7, 0.5]
+    record = _RECORD.model_copy(update={"PaymentStatus": "Deferred"})
+    row = build_churn_row(record, CHURN_FEATURE_NAMES)
+    assert row[CHURN_FEATURE_NAMES.index("PaymentStatus")] == 0.0
+    assert row == _RECORDED_ROW
 
 
 @pytest.mark.parametrize(

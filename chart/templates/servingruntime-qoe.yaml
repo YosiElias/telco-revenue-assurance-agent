@@ -21,6 +21,10 @@ spec:
   multiModel: false
   protocolVersions:
     - v1
+  {{- with .Values.global.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   containers:
     - name: kserve-container
       image: "{{ .Values.qoe.serveImage.repository }}:{{ .Values.qoe.serveImage.tag }}"

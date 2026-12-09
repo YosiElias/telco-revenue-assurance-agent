@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import json
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,7 +20,7 @@ from typing import Any, cast
 from _support import customer, seeded_service
 
 from api.agent.context import TRUNCATION_MARKER, truncate_result
-from api.agent.tools import ResultStore, ToolRegistry
+from api.agent.tools import REGION_CODES, ResultStore, ToolRegistry
 from api.main import ModulePredictionTools
 from api.schemas import JsonValue
 from api.state import fake_service_factory
@@ -197,6 +198,155 @@ def test_validation_failures_become_tool_error_results() -> None:
     )
     assert unknown_field.status == "error"
     assert "nope" in (unknown_field.error or "")
+
+
+def test_provider_quirk_argument_shapes_are_normalized() -> None:
+    """ogx-agent-api §3 quirks: "null" strings and stringified arrays coerce.
+
+    Quantized models behind OGX emit the literal string "null" for every
+    optional parameter they mean to leave unset, a bare string where a list
+    is expected, and a JSON array serialized as a string — all recorded live
+    against llama-3-3-70b-instruct-w8a8 (the first payload below is
+    byte-identical to the probe that stalled the open-ended region question;
+    the fields payload is byte-identical to the explicit-id turn that burned
+    three iterations in session f7176b6f before the tool_choice nudge saved
+    it). Normalization runs at the single execution point before validation;
+    malformed JSON and genuinely invalid values still fail as error results.
+    """
+    service = seeded_service(
+        [customer("CUST-000", churn=0), customer("CUST-001", region="region-07", churn=1)]
+    )
+    registry = _registry(service)
+
+    # The exact observed payload: every unset optional parameter is the
+    # string "null", churn_label arrives as the string "1".
+    observed = asyncio.run(
+        registry.execute(
+            "fetch_customer_data",
+            '{"customer_ids": "null", "region": "null", "plan_type": "null", '
+            '"churn_label": "1", "table": "customers", "fields": "null"}',
+        )
+    )
+    assert observed.status == "ok"
+    assert observed.arguments == {"churn_label": 1, "table": "customers"}
+    assert (observed.result or {})["row_count"] == 1  # the churn_label=1 selector matched
+
+    # A bare string for a list-typed parameter becomes a one-element list.
+    bare = asyncio.run(registry.execute("fetch_customer_data", '{"customer_ids": "CUST-000"}'))
+    assert bare.status == "ok"
+    assert bare.arguments == {"customer_ids": ["CUST-000"], "table": "customers"}
+    assert (bare.result or {})["row_count"] == 1
+
+    # The exact observed stringified-array payload (session f7176b6f): fields
+    # arrives as a JSON array serialized as a string; the dispatcher decodes
+    # it to the array itself instead of wrapping the whole JSON text as a
+    # one-element "field name".
+    stringified_array = asyncio.run(
+        registry.execute(
+            "fetch_customer_data",
+            '{"customer_ids": ["CUST-000"], "table": "customers", '
+            '"fields": "[\\"region\\", \\"plan_type\\", \\"dollar_weight\\"]"}',
+        )
+    )
+    assert stringified_array.status == "ok"
+    assert stringified_array.arguments == {
+        "customer_ids": ["CUST-000"],
+        "table": "customers",
+        "fields": ["region", "plan_type", "dollar_weight"],
+    }
+    preview = cast("list[JsonValue]", (stringified_array.result or {})["preview"])
+    assert preview and set(cast("dict[str, JsonValue]", preview[0])) == {
+        "region",
+        "plan_type",
+        "dollar_weight",
+    }
+
+    # The same quirk on an int list: predict_fraud transaction_ids.
+    stringified_ints = asyncio.run(
+        registry.execute("predict_fraud", '{"transaction_ids": "[101,102]"}')
+    )
+    assert stringified_ints.status == "ok"
+    assert stringified_ints.arguments == {"transaction_ids": [101, 102]}
+
+    # A double-encoded bare string (a JSON string wrapping the value)
+    # unwraps to the decoded one-element list.
+    double_encoded = asyncio.run(
+        registry.execute("fetch_customer_data", '{"customer_ids": "\\"CUST-000\\""}')
+    )
+    assert double_encoded.status == "ok"
+    assert double_encoded.arguments == {"customer_ids": ["CUST-000"], "table": "customers"}
+
+    # The quirk is case-insensitive ("NULL" is the same unset marker).
+    upper = asyncio.run(
+        registry.execute("fetch_customer_data", '{"customer_ids": "NULL", "region": "region-01"}')
+    )
+    assert upper.status == "ok"
+    assert upper.arguments == {"region": "region-01", "table": "customers"}
+
+    # Malformed JSON and genuinely invalid values still become error results.
+    malformed = asyncio.run(registry.execute("predict_churn", "not json at all"))
+    assert malformed.status == "error"
+    assert "invalid arguments" in (malformed.error or "")
+    invalid_value = asyncio.run(registry.execute("fetch_customer_data", '{"churn_label": "abc"}'))
+    assert invalid_value.status == "error"
+    assert "churn_label" in (invalid_value.error or "")
+
+
+def test_fetch_tool_descriptions_carry_the_store_vocabulary() -> None:
+    """The LLM-facing fetch schema documents the store's real vocabulary.
+
+    The shipped Field examples ("region-07", "Postpaid") were fabricated
+    relative to the store — the model copied them verbatim into region
+    filters and guessed field names, stalling the open-ended region question
+    (live-diagnosed at Helm revision 6). The descriptions now enumerate the
+    store's region codes, its lowercase plan types, and the whitelisted field
+    names straight from the record models — the same single source of truth
+    as the store's whitelist — so a wrong first call has nothing fabricated
+    to copy. The wire shape stays untouched: descriptions only.
+    """
+    registry = _registry()
+    functions = {
+        cast("dict[str, Any]", tool["function"])["name"]: cast("dict[str, Any]", tool["function"])
+        for tool in registry.openai_tools()
+    }
+    fetch_parameters = cast("dict[str, Any]", functions["fetch_customer_data"]["parameters"])
+    properties = cast("dict[str, Any]", fetch_parameters["properties"])
+
+    # The wire shape is untouched: same properties, same required set.
+    assert set(properties) == {
+        "customer_ids",
+        "region",
+        "plan_type",
+        "churn_label",
+        "table",
+        "fields",
+    }
+    assert not cast("list[JsonValue]", fetch_parameters.get("required", []))
+
+    region_description = str(cast("dict[str, Any]", properties["region"])["description"])
+    plan_type_description = str(cast("dict[str, Any]", properties["plan_type"])["description"])
+    fields_description = str(cast("dict[str, Any]", properties["fields"])["description"])
+
+    # Region: every real grid code, closed vocabulary.
+    for code in REGION_CODES:
+        assert code in region_description
+    # Plan type: the real lowercase store values.
+    assert "prepaid" in plan_type_description
+    assert "postpaid" in plan_type_description
+    # Fields: the whitelisted names, including the store's PascalCase churn
+    # field (the most-confused guess live: "churn_risk", "churn_label").
+    assert "Churn" in fields_description
+    assert "region" in fields_description
+    assert "dollar_weight" in fields_description
+
+    # Regression pin: no fabricated example value survives anywhere in the
+    # LLM-facing tool list (descriptions or parameter schemas).
+    for function in functions.values():
+        scanned = str(function.get("description", "")) + json.dumps(
+            cast("dict[str, Any]", function["parameters"])
+        )
+        assert "region-07" not in scanned
+        assert "Postpaid" not in scanned
 
 
 class _StrictFieldsService(InMemoryDataService):

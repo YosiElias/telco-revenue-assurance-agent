@@ -19,7 +19,9 @@ skills:
   rh-qs-deploy:
     status: pending
   rh-qs-debug-and-deploy:
-    status: pending
+    status: done
+    completed_at: '2026-12-09T13:25:19'
+    outputs_verified: false
   rh-qs-document:
     status: pending
 ---
@@ -28,9 +30,9 @@ skills:
 
 # Pipeline Dashboard — telco-revenue-assurance-agent
 
-> Last updated: 2026-12-08 16:21:25
+> Last updated: 2026-12-09 13:25:19
 
-`██████████░░░░░░░░░░░░░░` 43% (3/7 steps)
+`██████████████░░░░░░░░░░` 57% (4/7 steps)
 
 ## 🔀 Pipeline Flow
 
@@ -42,7 +44,7 @@ flowchart LR
     style C fill:#e0e0e0,color:#333,stroke:#bbb
     style D fill:#2ea44f,color:#fff,stroke:#1a7f37
     style E fill:#e0e0e0,color:#333,stroke:#bbb
-    style F fill:#e0e0e0,color:#333,stroke:#bbb
+    style F fill:#d4a017,color:#fff,stroke:#b8860b
     style G fill:#e0e0e0,color:#333,stroke:#bbb
 ```
 
@@ -55,24 +57,24 @@ flowchart LR
 | 3 | rh-qs-scaffold | ⏳ pending | — | — |
 | 4 | rh-qs-implement | ✅ done | [implementation-manifest.yaml](../pipeline/implementation-manifest.yaml) | 2026-12-08T16:21:25 |
 | 5 | rh-qs-deploy | ⏳ pending | — | — |
-| 6 | rh-qs-debug-and-deploy | ⏳ pending | — | — |
+| 6 | rh-qs-debug-and-deploy | ⚠️ done | [deploy-state.yaml](../pipeline/deploy-state.yaml) (Output not found! Verify outputs manually) | 2026-12-09T13:25:19 |
 | 7 | rh-qs-document | ⏳ pending | — | — |
 
 ---
 
-## ⚠️ Review Before Continuing — rh-qs-implement
+## ⚠️ Review Before Continuing — rh-qs-debug-and-deploy
 
-- implementation-manifest.yaml exists in [.rhoai-qs/telco-revenue-assurance-agent/.qs-factory/pipeline/implementation-manifest.yaml](../pipeline/implementation-manifest.yaml)
-- make lint && make test pass with zero failures
-- Review content: all endpoints implemented, no placeholders, no hardcoded secrets
-- Recommend getting a peer engineer review on the implementation before continuing
+- deploy-state.yaml exists in [.rhoai-qs/telco-revenue-assurance-agent/.qs-factory/pipeline/deploy-state.yaml](../pipeline/deploy-state.yaml) with overall_status healthy
+- Review content: unhealthy_resources empty, all E2E tests passed, no resource skipped after 3 failed attempts
+- Read [deploy-report.md](../../../../.tmp/telco-revenue-assurance-agent/debug/deploy-report.md) (local run log, not committed) for root causes and fixes — confirm those fixes went into the quickstart's source, not just onto the cluster
+- Recommend getting a peer engineer review on the applied fixes before continuing
 
 ---
 
 ## ▶️ Next Step
 
-**rh-qs-deploy** — Deploy configuration — wires ai-architecture-charts Helm subcharts, compose.yml for local dev, Containerfiles, and Makefile deploy targets
+**rh-qs-document** — Generate README and catalog documentation from verified deployment — deploy steps, requirements, architecture diagram, and catalog metadata
 
 ```
-/rh-qs-deploy qs-name=telco-revenue-assurance-agent
+/rh-qs-document qs-name=telco-revenue-assurance-agent
 ```

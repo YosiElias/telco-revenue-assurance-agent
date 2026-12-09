@@ -390,61 +390,78 @@ helm:
   runtime_inputs:
     - id: pg-user
       required: true
-      applies_to: [pgvector]
+      applies_to: [in-cluster-llm, remote-llm]
       value_path: pgvector.secret.user
       resource_ref: {kind: Secret, name: pgvector, key: user}
       action: Supply PG_USER to `make deploy` (passed as --set pgvector.secret.user); never committed.
     - id: pg-password
       required: true
-      applies_to: [pgvector]
+      applies_to: [in-cluster-llm, remote-llm]
       value_path: pgvector.secret.password
       resource_ref: {kind: Secret, name: pgvector, key: password}
       action: Supply PG_PASSWORD to `make deploy` (--set pgvector.secret.password).
     - id: pg-database
       required: true
-      applies_to: [pgvector]
+      applies_to: [in-cluster-llm, remote-llm]
       value_path: pgvector.secret.dbname
       resource_ref: {kind: Secret, name: pgvector, key: dbname}
       action: Supply PG_DATABASE to `make deploy` (--set pgvector.secret.dbname).
     - id: s3-access-key
       required: true
-      applies_to: [aws-compatible-storage]
+      applies_to: [in-cluster-llm, remote-llm]
       value_path: aws-compatible-storage.s3.accessKeyId
-      resource_ref: {kind: Secret, name: telco-revenue-assurance-agent-storage-credentials, key: AWS_ACCESS_KEY_ID}
-      action: Supply S3_ACCESS_KEY to `make deploy` (--set aws-compatible-storage.s3.accessKeyId); committed defaults are empty.
+      resource_ref: {kind: Secret, name: model-storage-credentials, key: AWS_ACCESS_KEY_ID}
+      action: Supply S3_ACCESS_KEY to `make deploy` (--set aws-compatible-storage.s3.accessKeyId); committed defaults
+        are empty. The chart renders the KServe-annotated Secret model-storage-credentials from these values.
     - id: s3-secret-key
       required: true
-      applies_to: [aws-compatible-storage]
+      applies_to: [in-cluster-llm, remote-llm]
       value_path: aws-compatible-storage.s3.secretAccessKey
-      resource_ref: {kind: Secret, name: telco-revenue-assurance-agent-storage-credentials, key: AWS_SECRET_ACCESS_KEY}
+      resource_ref: {kind: Secret, name: model-storage-credentials, key: AWS_SECRET_ACCESS_KEY}
       action: Supply S3_SECRET_KEY to `make deploy` (--set aws-compatible-storage.s3.secretAccessKey).
     - id: hf-token
       required: true
-      applies_to: [llm-service]
+      applies_to: [in-cluster-llm]
       value_path: llm-service.secret.hf_token
+      resource_ref: {kind: Secret, name: huggingface-secret, key: HF_TOKEN}
       action: Supply HF_TOKEN to `make deploy` for the on-cluster LLM profile (meta-llama/Llama-3.1-8B-Instruct is a
-        gated repository; the deploy pre-flight fails before helm install when the token is empty). Optional with the
-        remote-LLM fallback profile - set LLM_URL (and optionally LLM_API_TOKEN) instead, which applies
+        gated repository; the deploy pre-flight fails before helm install when the token is empty). Not required with
+        the remote-LLM fallback profile - set LLM_URL (and optionally LLM_API_TOKEN) instead, which applies
         chart/values-remote-llm.yaml and disables the on-cluster InferenceService.
+    - id: llm-url
+      required: true
+      applies_to: [remote-llm]
+      value_path: ogx-ai.models.llama-3-1-8b-instruct.url
+      action: Supply LLM_URL (full OpenAI-compatible URL ending at /v1) to `make deploy` for the remote-LLM fallback
+        profile; it applies chart/values-remote-llm.yaml, disables the on-cluster vLLM InferenceService and points
+        OGX's registered provider at the remote base_url. Without it the deploy silently builds the in-cluster
+        profile instead.
+    - id: llm-api-token
+      required: false
+      applies_to: [remote-llm]
+      value_path: ogx-ai.models.llama-3-1-8b-instruct.apiToken
+      action: Optionally supply LLM_API_TOKEN when the remote endpoint requires authentication (--set
+        ogx-ai.models.llama-3-1-8b-instruct.apiToken; lands in the ogx-ai run-config ConfigMap).
     - id: route-host
       required: false
-      applies_to: [route]
+      applies_to: [in-cluster-llm, remote-llm]
       value_path: route.host
       action: Optional - set for a stable external hostname; empty lets OpenShift auto-generate one.
     - id: oauth-redirect-url
       required: true
-      applies_to: [auth]
+      applies_to: [in-cluster-llm, remote-llm]
       value_path: auth.oauthProxy.redirectUrl
       action: When auth.enabled is true (default) and route.host is left auto-generated, set
         auth.oauthProxy.redirectUrl to the external https URL so the OAuth callback (/api/oauth/callback) builds
         correctly. Empty lets the proxy derive from X-Forwarded-* headers (works with an explicit route.host).
     - id: image-registry
       required: true
-      applies_to: [images]
+      applies_to: [in-cluster-llm, remote-llm]
+      value_path: api.image.tag
       action: Set REGISTRY / IMAGE_PREFIX (default quay.io/rh-ai-quickstart/telco-revenue-assurance-agent) and VERSION
         (default 0.1.0) before `make build-all-images` / `make push-all-images`; the deploy target pins every
-        component's image.tag to VERSION. NAMESPACE (default telco-revenue-assurance-agent) and RELEASE select the
-        Helm release.
+        component's image.tag (api and its 7 siblings) to VERSION. NAMESPACE (default telco-revenue-assurance-agent)
+        and RELEASE select the Helm release.
   lint: pass
   template: pass
 

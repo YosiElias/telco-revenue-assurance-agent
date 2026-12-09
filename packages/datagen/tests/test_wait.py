@@ -30,13 +30,13 @@ from datagen.wait import check_schema_ready, wait_for_schema
 
 async def test_ready_store_passes_quickly(tmp_path: Path) -> None:
     engine = store_engine(tmp_path / "ready.db")
-    assert check_schema_ready(engine, expected_migration_version="001")
+    assert check_schema_ready(engine, expected_migration_version="002")
     started = time.monotonic()
     await wait_for_schema(
         engine,
         timeout_seconds=5.0,
         poll_interval=0.05,
-        expected_migration_version="001",
+        expected_migration_version="002",
     )
     assert time.monotonic() - started < 4.0
     engine.dispose()
@@ -52,7 +52,7 @@ async def test_never_ready_times_out_bounded(tmp_path: Path) -> None:
             engine,
             timeout_seconds=0.4,
             poll_interval=0.05,
-            expected_migration_version="001",
+            expected_migration_version="002",
         )
     elapsed = time.monotonic() - started
     assert 0.35 <= elapsed < 2.0
@@ -64,13 +64,13 @@ async def test_wrong_migration_version_keeps_polling(tmp_path: Path) -> None:
     # The schema is fully present but stamped at a different head.
     with engine.begin() as connection:
         connection.execute(sa.text("UPDATE alembic_version SET version_num = '000'"))
-    assert not check_schema_ready(engine, expected_migration_version="001")
+    assert not check_schema_ready(engine, expected_migration_version="002")
     with pytest.raises(TimeoutError):
         await wait_for_schema(
             engine,
             timeout_seconds=0.3,
             poll_interval=0.05,
-            expected_migration_version="001",
+            expected_migration_version="002",
         )
     # The same store is ready for the version it actually carries.
     assert check_schema_ready(engine, expected_migration_version="000")
@@ -90,7 +90,7 @@ async def test_wait_polls_until_the_schema_appears(tmp_path: Path) -> None:
         engine,
         timeout_seconds=5.0,
         poll_interval=0.05,
-        expected_migration_version="001",
+        expected_migration_version="002",
     )
     await migration
     # Returning before the tables existed would prove a one-shot check; the

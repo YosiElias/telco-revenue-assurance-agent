@@ -10,7 +10,7 @@
 -- transactions) and the application tables (chat, scoring, seed marker).
 -- This file is what the migration head is tested against: the ORM models in
 -- packages/data/src/data/models.py, this file, and the Alembic head
--- (packages/data/alembic/versions/001_initial_schema.py) must agree with zero
+-- (packages/data/alembic/versions/, currently 002) must agree with zero
 -- drift (uv run pytest packages/data/tests/test_schema_parity.py).
 --
 -- Guarantees (store-schema contract):
@@ -29,7 +29,13 @@
 --   Versioning — a new revision extends the chain; an applied revision is
 --   never rewritten.
 --
--- Revision: 001 (the shipped head; EXPECTED_MIGRATION_VERSION default "001").
+-- Revision: 002 (the shipped head; EXPECTED_MIGRATION_VERSION default "002").
+--   001 — initial schema.
+--   002 — customers gains the churn model's ten remaining trained-on features
+--         (CallMinutes ... EscalationFlag, DOUBLE PRECISION, features.json
+--         order); the three renamed RAFM columns revert to their
+--         source-experiment names (MobileWallet_Use, Personal_Pin_Used,
+--         Cellular_Location_Distance).
 --
 -- Notes:
 --   * The `alembic_version` table is created and managed by Alembic itself
@@ -84,7 +90,17 @@ CREATE TABLE customers (
     season                 TEXT            NOT NULL,
     weather                TEXT            NOT NULL,
     plan_type              TEXT            NOT NULL,
-    dollar_weight          DOUBLE PRECISION NOT NULL
+    dollar_weight          DOUBLE PRECISION NOT NULL,
+    "CallMinutes"          DOUBLE PRECISION NOT NULL,
+    "DataUsageGB"          DOUBLE PRECISION NOT NULL,
+    "SMSCount"             DOUBLE PRECISION NOT NULL,
+    "InternetSessions"     DOUBLE PRECISION NOT NULL,
+    "LateFee"              DOUBLE PRECISION NOT NULL,
+    "DiscountsApplied"     DOUBLE PRECISION NOT NULL,
+    "SupportInteractionCount" DOUBLE PRECISION NOT NULL,
+    "ResolutionTimeMinutes" DOUBLE PRECISION NOT NULL,
+    "SatisfactionScore"    DOUBLE PRECISION NOT NULL,
+    "EscalationFlag"       DOUBLE PRECISION NOT NULL
 );
 
 -- Latest-cycle churn scoring: the row with max "BillingCycleStart" per
@@ -109,10 +125,10 @@ CREATE TABLE transactions (
     "Data_Usage"          DOUBLE PRECISION NOT NULL,
     "Sms_Count"           INTEGER         NOT NULL,
     "Roaming_Indicator"   SMALLINT        NOT NULL CHECK ("Roaming_Indicator" IN (0, 1)),
-    "Mobile_Wallet_Use"   SMALLINT        NOT NULL CHECK ("Mobile_Wallet_Use" IN (0, 1)),
+    "MobileWallet_Use"    SMALLINT        NOT NULL CHECK ("MobileWallet_Use" IN (0, 1)),
     "Cost"                DOUBLE PRECISION NOT NULL,
-    "Pin_Issues"          INTEGER         NOT NULL,
-    "Location_Distance"   DOUBLE PRECISION NOT NULL,
+    "Personal_Pin_Used"   INTEGER         NOT NULL,
+    "Cellular_Location_Distance" DOUBLE PRECISION NOT NULL,
     "Avg_Call_Duration"   DOUBLE PRECISION NOT NULL,
     "Avg_Data_Usage"      DOUBLE PRECISION NOT NULL,
     "Avg_Cost"            DOUBLE PRECISION NOT NULL,
